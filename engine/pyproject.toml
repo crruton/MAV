@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mav-engine"
+version = "0.1.0"
+description = "MAV engine — русский синтез речи на CPU"
+requires-python = ">=3.10,<3.13"
+license = { text = "MIT" }
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn>=0.27",
+    "pydantic>=2.6",
+    "numpy>=1.24",
+    "soundfile>=0.12",
+]
+
+[project.optional-dependencies]
+# Реальный синтез. Ставится отдельно: тянет torch ~200 МБ.
+kokoro = [
+    "torch>=2.2",
+    "kokoro>=0.9.4",
+    "huggingface-hub>=0.23",
+]
+# Расстановка ударений. Без него синтез работает, но читает омографы неверно.
+accent = [
+    "ruaccent>=1.0",
+]
+dev = [
+    "pytest>=8.0",
+    "httpx>=0.27",
+]
+
+[project.scripts]
+mav-engine = "mav_engine.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["mav_engine"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

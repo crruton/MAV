@@ -1,0 +1,41 @@
+node_modules/
+dist/
+out/
+build/
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Модели и кэш весов — не коммитим
+models/
+.cache/
+*.pth
+*.onnx
+*.safetensors
+*.bin
+*.gguf
+
+# Пользовательские данные
+voices/
+output/
+recordings/
+*.wav
+*.mp3
+*.ogg
+*.flac
+!engine/tests/fixtures/*.wav
+
+# Секреты и локальные настройки
+.env
+.env.*
+settings.json
+sessions.json
+*.key
+*.log
+err.log
+out.log

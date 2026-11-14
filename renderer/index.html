@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'"
+    />
+    <title>MAV — русская голосовая студия</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <!-- Боковая панель -->
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark">М</div>
+          <div>
+            <div class="brand-name">MAV</div>
+            <div class="brand-sub">русская студия</div>
+          </div>
+        </div>
+
+        <nav class="nav">
+          <button class="nav-item active" data-view="studio">Студия</button>
+          <button class="nav-item" data-view="history">История</button>
+          <button class="nav-item" data-view="settings">Настройки</button>
+        </nav>
+
+        <div class="engine-status" id="engine-status">
+          <span class="dot" id="engine-dot"></span>
+          <span id="engine-text">Проверка движка…</span>
+        </div>
+      </aside>
+
+      <!-- Основная область -->
+      <main class="main">
+        <!-- Студия -->
+        <section class="view active" id="view-studio">
+          <header class="view-header">
+            <h1>Студия</h1>
+            <p class="muted">Введите текст. Движок расставит ударения и синтезирует речь.</p>
+          </header>
+
+          <div class="studio-grid">
+            <div class="panel">
+              <label class="label" for="text">Текст</label>
+              <textarea
+                id="text"
+                class="textarea"
+                placeholder="Введите русский текст. Числа, даты и сокращения можно писать как удобно — движок раскроет их вслух."
+                spellcheck="true"
+              ></textarea>
+
+              <div class="row between">
+                <span class="muted small" id="char-count">0 символов</span>
+                <button class="link" id="btn-prepare">Показать подготовку</button>
+              </div>
+
+              <div class="prepared hidden" id="prepared-box">
+                <div class="prepared-title">Что услышит движок</div>
+                <div class="prepared-body" id="prepared-text"></div>
+                <div class="prepared-meta" id="prepared-meta"></div>
+              </div>
+
+              <div class="controls">
+                <div class="control">
+                  <label class="label" for="voice">Голос</label>
+                  <select id="voice" class="select"></select>
+                </div>
+
+                <div class="control">
+                  <label class="label" for="speed">
+                    Скорость <span class="muted" id="speed-value">1.0×</span>
+                  </label>
+                  <input
+                    id="speed"
+                    class="range"
+                    type="range"
+                    min="0.5"
+                    max="2"
+                    step="0.05"
+                    value="1"
+                  />
+                </div>
+              </div>
+
+              <div class="actions">
+                <button class="primary" id="btn-synth">Синтезировать</button>
+                <button class="ghost" id="btn-clear">Очистить</button>
+              </div>
+
+              <div class="error hidden" id="error-box"></div>
+            </div>
+
+            <div class="panel player-panel">
+              <div class="player-head">
+                <span class="label">Результат</span>
+                <span class="muted small" id="result-meta">—</span>
+              </div>
+
+              <div class="waveform" id="waveform">
+                <div class="waveform-empty">Здесь появится волна</div>
+              </div>
+
+              <audio id="player" controls class="audio hidden"></audio>
+
+              <div class="player-actions">
+                <button class="ghost" id="btn-save" disabled>Сохранить WAV</button>
+                <button class="ghost" id="btn-folder" disabled>Показать файл</button>
+              </div>
+
+              <div class="stats" id="stats"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- История -->
+        <section class="view" id="view-history">
+          <header class="view-header">
+            <h1>История</h1>
+            <p class="muted">Последние генерации в этой сессии.</p>
+          </header>
+          <div class="panel">
+            <div id="history-list" class="history-list">
+              <div class="muted">Пока пусто.</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Настройки -->
+        <section class="view" id="view-settings">
+          <header class="view-header">
+            <h1>Настройки</h1>
+            <p class="muted">Состояние движка и окружения.</p>
+          </header>
+          <div class="panel">
+            <dl class="kv" id="settings-list"></dl>
+            <div class="actions">
+              <button class="ghost" id="btn-restart">Перезапустить движок</button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
