@@ -33,6 +33,7 @@ recordings/
 # Секреты и локальные настройки
 .env
 .env.*
+!.env.example
 settings.json
 sessions.json
 *.key

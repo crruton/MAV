@@ -156,7 +156,10 @@ class KokoroRuBackend(BaseBackend):
         segments: list[str],
         voice: str,
         speed: float = 1.0,
+        reference=None,
     ) -> tuple[np.ndarray, int]:
+        if reference is not None:
+            raise NotImplementedError("Бэкенд kokoro-ru не умеет клонировать голос.")
         imports = self._imports()
         if imports is None:
             raise RuntimeError(self.install_hint())

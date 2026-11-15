@@ -1,37 +1,26 @@
 /**
- * Preload: единственный мост между renderer и main.
+ * Preload: единственный мост между страницей и main.
  *
- * Renderer не имеет доступа к Node и файловой системе. Всё, что ему нужно,
- * объявлено здесь явно.
+ * Интерфейс говорит с движком по HTTP (ADR-0006). Здесь только то, чего
+ * страница сама не может: управление процессом движка.
  */
 
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('mav', {
-  /** Состояние движка: версия, бэкенд, готовность. */
-  health: () => ipcRenderer.invoke('engine:health'),
-
-  /** Список голосов. */
-  voices: (backend) => ipcRenderer.invoke('engine:voices', backend),
-
-  /** Синтез. Возвращает путь, длительность и аудио в base64. */
-  tts: (payload) => ipcRenderer.invoke('engine:tts', payload),
-
-  /** Показать, что движок сделал с текстом. */
-  prepare: (payload) => ipcRenderer.invoke('engine:prepare', payload),
-
-  /** Перезапустить движок. */
+  /** Перезапустить движок. После успеха окно открывает новый адрес. */
   restart: () => ipcRenderer.invoke('engine:restart'),
-
-  /** Сохранить аудио в файл через диалог. */
-  saveAudio: (base64, suggestedName) =>
-    ipcRenderer.invoke('app:save-audio', { base64, suggestedName }),
-
-  /** Показать файл в проводнике. */
-  openFolder: (target) => ipcRenderer.invoke('app:open-folder', target),
 
   /** Сведения о приложении. */
   info: () => ipcRenderer.invoke('app:info'),
+
+  /** Состояние запуска: текст последней ошибки. */
+  bootState: () => ipcRenderer.invoke('engine:boot-state'),
+
+  /** Подписка на ошибку запуска движка. */
+  onBootError: (callback) => {
+    ipcRenderer.on('engine:boot-error', (_event, message) => callback(message));
+  },
 
   /** Подписка на падение движка. Возвращает функцию отписки. */
   onEngineDown: (callback) => {

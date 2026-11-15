@@ -18,6 +18,9 @@ SAMPLE_RATE = 24000
 
 class StubBackend(BaseBackend):
     name = "stub"
+    # Заглушка «клонирует» высоту тона референса. Нужна, чтобы проверять
+    # путь согласие → профиль → синтез → журнал без модели.
+    supports_cloning = True
 
     def ready(self) -> bool:
         return True
@@ -36,8 +39,12 @@ class StubBackend(BaseBackend):
         segments: list[str],
         voice: str,
         speed: float = 1.0,
+        reference=None,
     ) -> tuple[np.ndarray, int]:
-        base_freq = 220.0 if voice != "dima" else 140.0
+        if reference is not None:
+            base_freq = estimate_pitch(reference)
+        else:
+            base_freq = 220.0 if voice != "dima" else 140.0
         chunks: list[np.ndarray] = []
 
         for index, segment in enumerate(segments):
@@ -65,3 +72,28 @@ class StubBackend(BaseBackend):
             return np.zeros(0, dtype=np.float32), SAMPLE_RATE
 
         return np.concatenate(chunks).astype(np.float32), SAMPLE_RATE
+
+
+def estimate_pitch(path) -> float:
+    """Оценить основной тон записи автокорреляцией. Диапазон 70–400 Гц."""
+    import soundfile as sf
+
+    audio, rate = sf.read(str(path), dtype="float32", always_2d=True)
+    mono = audio.mean(axis=1)
+    # Берём самый громкий отрезок в 0.2 с: там точно есть голос.
+    window = int(rate * 0.2)
+    if len(mono) <= window:
+        return 180.0
+    step = max(1, window // 2)
+    starts = range(0, len(mono) - window, step)
+    best = max(starts, key=lambda s: float(np.abs(mono[s : s + window]).sum()))
+    frame = mono[best : best + window]
+    frame = frame - frame.mean()
+    if not np.any(frame):
+        return 180.0
+    corr = np.correlate(frame, frame, mode="full")[window - 1 :]
+    low, high = int(rate / 400), int(rate / 70)
+    if high >= len(corr) or low >= high:
+        return 180.0
+    lag = low + int(np.argmax(corr[low:high]))
+    return float(rate) / lag if lag else 180.0

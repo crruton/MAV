@@ -4,11 +4,11 @@
  * Задачи:
  * 1. Открыть окно студии.
  * 2. Запустить Python-движок как дочерний процесс и узнать его порт.
- * 3. Проксировать IPC-вызовы в HTTP движка.
+ * 3. Открыть в окне интерфейс, который отдаёт движок (ADR-0006).
  * 4. Корректно остановить движок при выходе.
  */
 
-import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron';
+import { app, BrowserWindow, ipcMain } from 'electron';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -31,18 +31,27 @@ let mainWindow = null;
 
 // --- Запуск движка ---------------------------------------------------------
 
-/** Найти Python: сначала venv проекта, потом системный. */
-function resolvePython() {
+/**
+ * Команда запуска движка.
+ *
+ * Сборка несёт движок как готовый исполняемый файл (PyInstaller) в
+ * resources/engine: Python на компьютере пользователя не нужен (ADR-0008).
+ * Из исходников движок запускается через Python: venv проекта или системный.
+ */
+function resolveEngine() {
+  const binary = process.platform === 'win32' ? 'mav-engine.exe' : 'mav-engine';
+  const bundled = path.join(process.resourcesPath ?? '', 'engine', binary);
+  if (fs.existsSync(bundled)) {
+    return { command: bundled, args: [], cwd: path.dirname(bundled) };
+  }
+
   const candidates =
     process.platform === 'win32'
       ? [path.join(ROOT, '.venv', 'Scripts', 'python.exe'), 'python']
       : [path.join(ROOT, '.venv', 'bin', 'python'), 'python3', 'python'];
-
-  for (const candidate of candidates) {
-    if (candidate.includes(path.sep) && !fs.existsSync(candidate)) continue;
-    return candidate;
-  }
-  return 'python';
+  const python =
+    candidates.find((item) => !item.includes(path.sep) || fs.existsSync(item)) ?? 'python';
+  return { command: python, args: ['-m', 'mav_engine'], cwd: path.join(ROOT, 'engine') };
 }
 
 /** Дождаться строки PORT=<номер> в stdout движка. */
@@ -107,18 +116,21 @@ function startEngine() {
   if (engine.ready && engine.port) return Promise.resolve(engine.port);
 
   engine.starting = (async () => {
-    const python = resolvePython();
+    const { command, args, cwd } = resolveEngine();
     const env = {
       ...process.env,
+      // Окно работает только с этим компьютером: адрес loopback, токен не нужен.
+      MAV_HOST: '127.0.0.1',
+      MAV_TOKEN: '',
       MAV_DATA_DIR: app.getPath('userData'),
       MAV_MODEL_DIR: path.join(app.getPath('userData'), 'models'),
       PYTHONIOENCODING: 'utf-8',
       PYTHONUNBUFFERED: '1',
     };
 
-    console.log(`[engine] запуск: ${python} -m mav_engine`);
-    const child = spawn(python, ['-m', 'mav_engine'], {
-      cwd: path.join(ROOT, 'engine'),
+    console.log(`[engine] запуск: ${command} ${args.join(' ')}`);
+    const child = spawn(command, args, {
+      cwd,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
@@ -129,6 +141,11 @@ function startEngine() {
     child.stderr?.on('data', (chunk) => {
       const text = chunk.toString().trim();
       if (text) console.error(`[engine] ${text}`);
+    });
+
+    // Без обработчика отсутствующий Python роняет главный процесс.
+    child.on('error', (error) => {
+      console.error(`[engine] не удалось запустить: ${error.message}`);
     });
 
     child.on('exit', (code) => {
@@ -178,91 +195,28 @@ function stopEngine() {
   engine.port = null;
 }
 
-// --- HTTP-помощники --------------------------------------------------------
-
-/** Запрос к движку с таймаутом. */
-async function engineFetch(pathname, options = {}, timeoutMs = 120000) {
-  const port = await startEngine();
-  const response = await fetch(`http://127.0.0.1:${port}${pathname}`, {
-    ...options,
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: { 'Content-Type': 'application/json', ...(options.headers ?? {}) },
-  });
-
-  const text = await response.text();
-  let data;
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    data = { raw: text };
-  }
-
-  if (!response.ok) {
-    const detail = data?.detail ?? `HTTP ${response.status}`;
-    throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
-  }
-  return data;
-}
-
 // --- IPC -------------------------------------------------------------------
 
+/** Открыть в окне интерфейс, который отдаёт движок. */
+async function openStudio() {
+  try {
+    const port = await startEngine();
+    await mainWindow?.loadURL(`http://127.0.0.1:${port}/`);
+    return { ok: true, port };
+  } catch (error) {
+    mainWindow?.webContents.send('engine:boot-error', error.message);
+    return { ok: false, error: error.message };
+  }
+}
+
 function registerIpc() {
-  ipcMain.handle('engine:health', async () => {
-    try {
-      const health = await engineFetch('/health', {}, 10000);
-      return { ok: true, ...health };
-    } catch (error) {
-      return { ok: false, error: error.message, lastError: engine.lastError };
-    }
-  });
-
-  ipcMain.handle('engine:voices', async (_event, backend) => {
-    const query = backend ? `?backend=${encodeURIComponent(backend)}` : '';
-    return engineFetch(`/voices${query}`, {}, 10000);
-  });
-
-  ipcMain.handle('engine:tts', async (_event, payload) => {
-    const result = await engineFetch(
-      '/tts',
-      { method: 'POST', body: JSON.stringify(payload) },
-      300000,
-    );
-    // Отдаём содержимое файла как base64: renderer не имеет доступа к ФС.
-    const audio = fs.readFileSync(result.path);
-    return { ...result, audioBase64: audio.toString('base64') };
-  });
-
-  ipcMain.handle('engine:prepare', async (_event, payload) => {
-    return engineFetch('/prepare', { method: 'POST', body: JSON.stringify(payload) }, 30000);
-  });
-
   ipcMain.handle('engine:restart', async () => {
     stopEngine();
     engine.starting = null;
-    try {
-      const port = await startEngine();
-      return { ok: true, port };
-    } catch (error) {
-      return { ok: false, error: error.message };
-    }
+    return openStudio();
   });
 
-  ipcMain.handle('app:save-audio', async (_event, { base64, suggestedName }) => {
-    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
-      title: 'Сохранить аудио',
-      defaultPath: suggestedName || 'mav.wav',
-      filters: [{ name: 'WAV', extensions: ['wav'] }],
-    });
-    if (canceled || !filePath) return { ok: false, canceled: true };
-    fs.writeFileSync(filePath, Buffer.from(base64, 'base64'));
-    return { ok: true, path: filePath };
-  });
-
-  ipcMain.handle('app:open-folder', async (_event, target) => {
-    if (!target) return { ok: false };
-    shell.showItemInFolder(target);
-    return { ok: true };
-  });
+  ipcMain.handle('engine:boot-state', () => ({ error: engine.lastError }));
 
   ipcMain.handle('app:info', () => ({
     version: app.getVersion(),
@@ -275,15 +229,30 @@ function registerIpc() {
 
 // --- Окно ------------------------------------------------------------------
 
+/**
+ * Полоса заголовка как в MAI Code: системная полоса скрыта, кнопки окна
+ * рисуются поверх страницы, окно тянется за верхнюю панель (drag-регионы в CSS).
+ */
+function titleBarOptions() {
+  // На macOS кнопки окна слева, а titleBarOverlay не поддержан.
+  if (process.platform === 'darwin') return { titleBarStyle: 'hiddenInset' };
+  return {
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#0f1117', symbolColor: '#e8eaf2', height: 36 },
+  };
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 1180,
-    height: 820,
-    minWidth: 900,
-    minHeight: 640,
-    backgroundColor: '#12131a',
+    width: 1280,
+    height: 860,
+    minWidth: 380,
+    minHeight: 560,
+    backgroundColor: '#0f1117',
+    ...titleBarOptions(),
     title: 'MAV — русская голосовая студия',
-    icon: path.join(ROOT, 'assets', 'icon.png'),
+    icon: path.join(ROOT, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -292,7 +261,15 @@ function createWindow() {
     },
   });
 
-  mainWindow.loadFile(path.join(ROOT, 'renderer', 'index.html'));
+  // Сначала экран запуска с диска: окно не ждёт движок.
+  mainWindow.loadFile(path.join(ROOT, 'renderer', 'boot.html'));
+
+  // Окно показывает только экран запуска и адрес своего движка.
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const allowed = engine.port && url.startsWith(`http://127.0.0.1:${engine.port}/`);
+    if (!allowed && !url.startsWith('file://')) event.preventDefault();
+  });
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
   if (isDev) mainWindow.webContents.openDevTools({ mode: 'detach' });
 
@@ -311,10 +288,8 @@ app.whenReady().then(async () => {
   registerIpc();
   createWindow();
 
-  // Движок стартует в фоне: окно не должно ждать модель.
-  startEngine().catch((error) => {
-    console.error(`[engine] старт не удался: ${error.message}`);
-  });
+  // Движок стартует в фоне. Когда он готов, окно открывает его интерфейс.
+  openStudio();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

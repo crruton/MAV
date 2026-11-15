@@ -2,9 +2,21 @@
   "name": "mav",
   "version": "0.1.0",
   "private": true,
-  "description": "MAV — русская голосовая студия. Локальный синтез речи на CPU",
+  "description": "MAV — русская голосовая студия. Локальный синтез и клонирование речи на CPU",
   "type": "module",
   "main": "electron/main.js",
+  "bin": {
+    "mav": "bin/mav.mjs"
+  },
+  "files": [
+    "bin/",
+    "engine/pyproject.toml",
+    "engine/mav_engine/",
+    "renderer/",
+    "README.md",
+    "LICENSE",
+    "THIRD-PARTY.md"
+  ],
   "author": "crruton",
   "license": "MIT",
   "repository": {
@@ -17,6 +29,8 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
+    "serve": "node bin/mav.mjs",
+    "serve:lan": "node bin/mav.mjs --lan",
     "icon": "node scripts/make-icon.mjs",
     "shortcut": "powershell -ExecutionPolicy Bypass -File ./install-shortcut.ps1",
     "engine": "node scripts/py.mjs -m mav_engine",
@@ -25,8 +39,11 @@
     "check": "node scripts/check.mjs",
     "check:ui": "node scripts/check-ui.mjs",
     "docs:check": "node scripts/check-docs.mjs",
-    "dist": "electron-builder",
-    "dist:win": "electron-builder --win"
+    "build:engine": "node scripts/build-engine.mjs",
+    "dist": "npm run build:engine && electron-builder --publish never",
+    "dist:win": "npm run build:engine && electron-builder --win --publish never",
+    "dist:linux": "npm run build:engine && electron-builder --linux --publish never",
+    "docker": "docker compose up -d --build"
   },
   "devDependencies": {
     "electron": "^38.0.0",

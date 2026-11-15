@@ -1,0 +1,68 @@
+name: Release
+
+# Сборка установщиков: exe (Windows), AppImage и tar.gz (Linux), dmg (macOS),
+# пакет npm. Запуск вручную или по тегу v*.
+on:
+  workflow_dispatch:
+    inputs:
+      extras:
+        description: Что включить в движок (пусто — только stub)
+        default: kokoro,accent
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      MAV_EXTRAS: ${{ github.event.inputs.extras || 'kokoro,accent' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - name: Окружение движка
+        shell: bash
+        run: |
+          python -m venv .venv
+          PY=.venv/bin/python; [ -f "$PY" ] || PY=.venv/Scripts/python.exe
+          "$PY" -m pip install --extra-index-url https://download.pytorch.org/whl/cpu \
+            -e "engine[dev${MAV_EXTRAS:+,$MAV_EXTRAS}]" pyinstaller
+      - run: npm run check
+      - run: npm run dist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mav-${{ matrix.os }}
+          path: |
+            dist/*.exe
+            dist/*.AppImage
+            dist/*.tar.gz
+            dist/*.dmg
+          if-no-files-found: error
+
+  npm-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mav-npm
+          path: mav-*.tgz
+          if-no-files-found: error

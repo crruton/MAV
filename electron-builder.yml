@@ -10,19 +10,16 @@ files:
   - electron/**/*
   - renderer/**/*
   - assets/**/*
-  - engine/**/*
-  - docs/**/*
   - package.json
   - README.md
   - LICENSE
   - THIRD-PARTY.md
-  # Кэш Python и тесты не нужны в рантайме.
-  - "!engine/**/__pycache__/**"
-  - "!engine/**/*.pyc"
-  - "!engine/tests/**"
-  - "!node_modules/**/*.map"
-  - "!node_modules/**/*.ts"
-  - "!node_modules/**/*.md"
+
+# Движок собран PyInstaller (npm run build:engine) и лежит рядом с приложением:
+# Python на компьютере пользователя не нужен. См. ADR-0008.
+extraResources:
+  - from: build/engine/mav-engine
+    to: engine
 
 asar: true
 compression: normal

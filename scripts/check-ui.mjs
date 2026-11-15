@@ -12,8 +12,12 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
 
-const js = fs.readFileSync(path.join(ROOT, 'renderer', 'app.js'), 'utf8');
-const html = fs.readFileSync(path.join(ROOT, 'renderer', 'index.html'), 'utf8');
+const js =
+  fs.readFileSync(path.join(ROOT, 'renderer', 'app.js'), 'utf8') +
+  fs.readFileSync(path.join(ROOT, 'renderer', 'boot.js'), 'utf8');
+const html =
+  fs.readFileSync(path.join(ROOT, 'renderer', 'index.html'), 'utf8') +
+  fs.readFileSync(path.join(ROOT, 'renderer', 'boot.html'), 'utf8');
 
 const problems = [];
 
@@ -46,6 +50,13 @@ for (const method of usedApi) {
     problems.push(`app.js вызывает window.mav.${method}, но preload его не объявляет`);
   }
 }
+
+// 5. Интерфейс работает под CSP без inline-стилей и inline-скриптов.
+if (/\sstyle="/.test(html)) problems.push('в разметке есть атрибут style: его блокирует CSP');
+if (/<script(?![^>]*\ssrc=)/.test(html)) problems.push('в разметке есть inline-скрипт: его блокирует CSP');
+
+// 6. Телефон: без viewport-fit=cover не работают отступы безопасной зоны.
+if (!html.includes('viewport-fit=cover')) problems.push('нет viewport-fit=cover в index.html');
 
 console.log(`id в app.js: ${usedIds.length}`);
 console.log(`секций: ${sections.length}, кнопок навигации: ${views.length}`);

@@ -1,0 +1,25 @@
+# Запуск: docker compose up -d --build
+# Адрес с ключом: docker compose logs mav
+#
+# Настройки берутся из файла .env рядом (образец — .env.example).
+services:
+  mav:
+    build:
+      context: .
+      args:
+        MAV_EXTRAS: ${MAV_EXTRAS:-}
+    image: mav:local
+    restart: unless-stopped
+    ports:
+      # По умолчанию порт виден только этому компьютеру.
+      # Для телефона в той же сети: MAV_BIND=0.0.0.0
+      - "${MAV_BIND:-127.0.0.1}:${MAV_PORT:-3900}:3900"
+    environment:
+      # Пусто — движок создаст ключ сам и напечатает его в журнал.
+      MAV_TOKEN: ${MAV_TOKEN:-}
+      MAV_BACKEND: ${MAV_BACKEND:-auto}
+    volumes:
+      - mav-data:/data
+
+volumes:
+  mav-data:

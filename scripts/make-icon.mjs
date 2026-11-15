@@ -215,6 +215,8 @@ const frames = SIZES.map((size) => ({ size, png: encodePng(size, render(size)) }
 
 const main = frames.find((f) => f.size === 256).png;
 fs.writeFileSync(path.join(ASSETS, 'icon.png'), main);
+// Та же иконка для вкладки браузера и экрана «Домой» на телефоне.
+fs.writeFileSync(path.join(ROOT, 'renderer', 'icon.png'), main);
 fs.writeFileSync(path.join(ASSETS, 'icon.ico'), encodeIco(frames));
 
 console.log(`icon.png: ${main.length} байт (256×256)`);

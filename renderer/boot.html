@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'" />
+    <title>MAV</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <main class="main">
+        <header class="topbar"></header>
+        <section class="messages">
+          <div class="empty">
+            <div class="empty-mark" aria-hidden="true">M</div>
+            <h1 id="boot-title">Запускаю движок…</h1>
+            <p id="boot-text">Первый запуск занимает до минуты.</p>
+            <div class="hints">
+              <button class="btn primary" id="boot-retry" hidden>Попробовать снова</button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="boot.js"></script>
+  </body>
+</html>

@@ -42,6 +42,6 @@
 
 ## Этап 5 — упаковка
 
-- [ ] electron-builder.
+- [x] electron-builder: движок в `resources/engine`, сборка на раннерах не проверена.
 - [ ] Установщик Windows.
 - [ ] Проверка на чистой машине.

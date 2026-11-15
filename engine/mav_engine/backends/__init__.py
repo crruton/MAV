@@ -25,28 +25,56 @@ except Exception as exc:  # noqa: BLE001
     log.info("Бэкенд kokoro-ru недоступен при импорте: %s", exc)
 
 
+_INSTANCES: dict[str, BaseBackend] = {}
+
+
 def available_backends() -> list[str]:
     return sorted(_REGISTRY)
+
+
+def _instance(name: str) -> BaseBackend:
+    """Один экземпляр на бэкенд: модель в памяти живёт между запросами."""
+    if name not in _INSTANCES:
+        _INSTANCES[name] = _REGISTRY[name]()
+    return _INSTANCES[name]
 
 
 def get_backend(name: str) -> BaseBackend:
     """Получить бэкенд по имени. auto — первый готовый, иначе stub."""
     if name == "auto":
         for candidate in ("kokoro-ru", "stub"):
-            impl = _REGISTRY.get(candidate)
-            if impl is None:
-                continue
-            instance = impl()
-            if instance.ready():
-                return instance
-        return StubBackend()
+            if candidate in _REGISTRY and _instance(candidate).ready():
+                return _instance(candidate)
+        return _instance("stub")
 
-    impl = _REGISTRY.get(name)
-    if impl is None:
+    if name not in _REGISTRY:
         raise ValueError(
             f"Неизвестный бэкенд «{name}». Доступны: {', '.join(available_backends())}"
         )
-    return impl()
+    return _instance(name)
 
 
-__all__ = ["BaseBackend", "Voice", "available_backends", "get_backend"]
+def get_cloning_backend(preferred: BaseBackend) -> BaseBackend | None:
+    """Бэкенд для клонирования.
+
+    Выбранный бэкенд, если умеет. Иначе любой готовый, кроме заглушки:
+    тон вместо голоса нельзя выдавать за клон.
+    """
+    if preferred.supports_cloning and preferred.ready():
+        return preferred
+    for name in available_backends():
+        if name == "stub":
+            continue
+        impl = _instance(name)
+        if impl.supports_cloning and impl.ready():
+            return impl
+    return None
+
+
+__all__ = [
+    "BaseBackend",
+    "Voice",
+    "available_backends",
+    "get_backend",
+    "get_cloning_backend",
+]
