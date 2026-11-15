@@ -124,6 +124,8 @@ class PiperRuBackend(BaseBackend):
         with self._lock:
             ratio, bands = 1.0, None
             if reference is not None:
+                # Основа — любой скачанный голос, включая женский: так запись
+                # женского голоса не упирается в предел сдвига тона.
                 installed = [v for v in models.CATALOG if models.model_dir(v)]
                 if not installed:
                     raise models.ModelMissing(models.DEFAULT_VOICE)

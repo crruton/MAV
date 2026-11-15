@@ -225,7 +225,8 @@ async function loadVoices() {
     const group = el('optgroup', { label });
     for (const voice of voices) {
       const note = voice.installed ? '' : ` · скачать ${voice.size_mb} МБ`;
-      group.append(el('option', { value: voice.id, text: `${voice.name}${note}` }));
+      const limit = voice.commercial ? '' : ' · не для коммерции';
+      group.append(el('option', { value: voice.id, text: `${voice.name}${limit}${note}` }));
     }
     select.append(group);
   }
@@ -324,13 +325,20 @@ function userBubble(text) {
   return el('div', { class: 'msg msg-user' }, el('div', { class: 'bubble', text }));
 }
 
-function assistantMessage(name, content, cloned = false) {
+function assistantMessage(name, content, cloned = false, notice = '') {
   const head = el('div', { class: 'msg-name' }, [el('span', { text: name })]);
   if (cloned) head.append(el('span', { class: 'badge', text: 'подстройка под голос' }));
+  if (notice) head.append(el('span', { class: 'badge', text: notice }));
   return el('div', { class: 'msg msg-assistant' }, [
     el('div', { class: 'avatar', 'aria-hidden': 'true', text: 'M' }),
     el('div', { class: 'msg-body' }, [head, content]),
   ]);
+}
+
+/** Пометка для голосов, которые нельзя использовать в коммерческих целях. */
+function licenseNotice(voiceId) {
+  const voice = state.voices.find((entry) => entry.id === voiceId);
+  return voice && !voice.commercial ? `лицензия: ${voice.license}` : '';
 }
 
 function showItem(item) {
@@ -383,7 +391,7 @@ function showItem(item) {
 
   $('messages').replaceChildren(
     userBubble(item.text),
-    assistantMessage(`MAV · ${item.voice_name}`, result, item.cloned),
+    assistantMessage(`MAV · ${item.voice_name}`, result, item.cloned, licenseNotice(item.voice)),
   );
   renderSessions();
   drawWaveform(wave, item.id);
@@ -850,6 +858,7 @@ async function showSettings() {
         ['Ударения', health.accent_available ? 'расставляются' : 'модуль не установлен'],
         ['Свой голос', health.cloning_available ? (health.cloning_method === 'voice-match' ? 'подстройка высоты и окраски' : 'доступно') : 'недоступно'],
         ['Экспорт MP3', yes(health.mp3_available)],
+        ['Голоса и лицензии', state.voices.filter((v) => !v.custom).map((v) => `${v.name} — ${v.license || 'встроенный'}`).join('; ')],
         ['Защита ключом', yes(health.auth_required)],
         ['Адрес', window.location.origin],
         ['Папка с аудио', health.output_dir],

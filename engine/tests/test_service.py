@@ -227,3 +227,25 @@ class TestVoiceMatch:
         before = np.abs(band_levels(noise, 22050) - target).mean()
         after = np.abs(band_levels(equalize(noise, 22050, target.tolist()), 22050) - target).mean()
         assert after < before
+
+
+class TestCatalog:
+    def test_four_voices_one_bundled_default(self):
+        from mav_engine import models
+
+        assert list(models.CATALOG) == ["denis", "dmitri", "irina", "ruslan"]
+        assert models.CATALOG[models.DEFAULT_VOICE].commercial is True
+
+    def test_restricted_voices_are_flagged(self):
+        from mav_engine import models
+
+        flags = {voice: spec.commercial for voice, spec in models.CATALOG.items()}
+        assert flags == {"denis": True, "dmitri": True, "irina": False, "ruslan": False}
+
+    def test_status_reports_license(self, client):
+        items = {m["voice"]: m for m in client.get("/models").json()["models"]}
+        assert items["ruslan"]["license"] == "CC BY-NC-SA 4.0"
+        assert items["ruslan"]["commercial"] is False
+
+    def test_unknown_voice_download_rejected(self, client):
+        assert client.post("/models/nobody/download").status_code == 404

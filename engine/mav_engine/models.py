@@ -33,24 +33,40 @@ class ModelSpec:
     size_mb: int
     # Лицензия набора данных из MODEL_CARD архива. Проверено 15.11.2026.
     license: str
+    # Можно ли использовать голос в коммерческих целях. False — нельзя или
+    # неизвестно: интерфейс предупреждает об этом.
+    commercial: bool
 
     @property
     def url(self) -> str:
         return f"{BASE_URL}/{self.folder}.tar.bz2"
 
 
-# Только голоса с лицензией CC0. В том же релизе есть irina (лицензия набора
-# данных не указана) и ruslan (CC BY-NC-SA): по ADR-0005 они не используются.
+# Все четыре русских голоса Piper из релиза sherpa-onnx. В сборку входит
+# только «Денис». Остальные скачиваются по выбору пользователя, лицензия
+# показана в интерфейсе (ADR-0011).
 CATALOG: dict[str, ModelSpec] = {
     spec.voice: spec
     for spec in (
         ModelSpec(
-            "denis", "Денис", "male", "Мужской, низкий и спокойный",
-            "vits-piper-ru_RU-denis-medium", "ru_RU-denis-medium.onnx", 64, "CC0",
+            "denis", "Денис", "male", "Мужской, спокойный",
+            "vits-piper-ru_RU-denis-medium", "ru_RU-denis-medium.onnx", 64,
+            "CC0", True,
         ),
         ModelSpec(
             "dmitri", "Дмитрий", "male", "Мужской, выше и ярче",
-            "vits-piper-ru_RU-dmitri-medium", "ru_RU-dmitri-medium.onnx", 64, "CC0",
+            "vits-piper-ru_RU-dmitri-medium", "ru_RU-dmitri-medium.onnx", 64,
+            "CC0", True,
+        ),
+        ModelSpec(
+            "irina", "Ирина", "female", "Женский",
+            "vits-piper-ru_RU-irina-medium", "ru_RU-irina-medium.onnx", 64,
+            "не указана", False,
+        ),
+        ModelSpec(
+            "ruslan", "Руслан", "male", "Мужской, низкий",
+            "vits-piper-ru_RU-ruslan-medium", "ru_RU-ruslan-medium.onnx", 64,
+            "CC BY-NC-SA 4.0", False,
         ),
     )
 }
@@ -110,6 +126,7 @@ def status() -> list[dict]:
                 "name": spec.name,
                 "size_mb": spec.size_mb,
                 "license": spec.license,
+                "commercial": spec.commercial,
                 "state": state,
                 "done": job.get("done", 0),
                 "total": job.get("total", 0),

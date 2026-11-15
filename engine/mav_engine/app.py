@@ -132,13 +132,15 @@ def voices(backend: str | None = None) -> dict:
          "description": v.description, "custom": False,
          # Голосам piper-ru нужна скачанная модель, остальным — нет.
          "installed": impl.name != "piper-ru" or models.model_dir(v.id) is not None,
-         "size_mb": models.CATALOG[v.id].size_mb if impl.name == "piper-ru" else 0}
+         "size_mb": models.CATALOG[v.id].size_mb if impl.name == "piper-ru" else 0,
+         "license": models.CATALOG[v.id].license if impl.name == "piper-ru" else "",
+         "commercial": models.CATALOG[v.id].commercial if impl.name == "piper-ru" else True}
         for v in impl.voices()
     ]
     custom = [
         {"id": f"{store.CUSTOM_PREFIX}{p['id']}", "name": p["name"], "gender": "",
          "description": "Подстройка под запись", "custom": True,
-         "installed": True, "size_mb": 0}
+         "installed": True, "size_mb": 0, "license": "", "commercial": True}
         for p in store.profile_list()
     ]
     return {"backend": impl.name, "voices": builtin + custom}
