@@ -12,6 +12,7 @@ import logging
 import secrets
 import shutil
 import subprocess
+import threading
 import time
 import uuid
 from urllib.parse import unquote
@@ -22,7 +23,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import __version__, store
+from . import __version__, models, store
 from .backends import available_backends, get_backend, get_cloning_backend
 from .backends.base import CLONED_MARK, SYNTHETIC_MARK
 from .config import settings
@@ -33,6 +34,14 @@ log = logging.getLogger("mav_engine")
 app = FastAPI(title="MAV engine", version=__version__)
 
 MP3_TIMEOUT_SEC = 120
+
+_synth_lock = threading.Lock()
+
+
+def _synth(impl, segments, req, reference):
+    return impl.synth(
+        segments=segments, voice=req.voice, speed=req.speed, reference=reference
+    )
 
 
 def require_token(request: Request) -> None:
@@ -108,6 +117,7 @@ def health() -> dict:
         "accent_available": _accent_available(),
         "cloning_available": cloning is not None,
         "cloning_backend": cloning.name if cloning else None,
+        "cloning_method": cloning.cloning_method if cloning else None,
         "mp3_available": _mp3_available(),
         "auth_required": bool(settings.token),
         "output_dir": str(settings.output_dir),
@@ -119,12 +129,16 @@ def voices(backend: str | None = None) -> dict:
     impl = _backend_or_400(backend)
     builtin = [
         {"id": v.id, "name": v.name, "gender": v.gender,
-         "description": v.description, "custom": False}
+         "description": v.description, "custom": False,
+         # Голосам piper-ru нужна скачанная модель, остальным — нет.
+         "installed": impl.name != "piper-ru" or models.model_dir(v.id) is not None,
+         "size_mb": models.CATALOG[v.id].size_mb if impl.name == "piper-ru" else 0}
         for v in impl.voices()
     ]
     custom = [
         {"id": f"{store.CUSTOM_PREFIX}{p['id']}", "name": p["name"], "gender": "",
-         "description": "Клонированный голос", "custom": True}
+         "description": "Подстройка под запись", "custom": True,
+         "installed": True, "size_mb": 0}
         for p in store.profile_list()
     ]
     return {"backend": impl.name, "voices": builtin + custom}
@@ -150,9 +164,8 @@ def tts(req: TtsRequest) -> TtsResponse:
             raise HTTPException(
                 status_code=501,
                 detail=(
-                    "Модель клонирования не установлена. Профиль голоса сохранён, "
-                    "синтез им станет доступен после установки модели. "
-                    "См. docs/ENGINES.md."
+                    "Озвучка своим голосом на этом движке недоступна. "
+                    "Профиль голоса сохранён."
                 ),
             )
         impl = cloning
@@ -168,12 +181,14 @@ def tts(req: TtsRequest) -> TtsResponse:
         raise HTTPException(status_code=400, detail="После нормализации текст пуст")
 
     try:
-        audio, sample_rate = impl.synth(
-            segments=prepared.segments,
-            voice=req.voice,
-            speed=req.speed,
-            reference=reference,
-        )
+        # Один синтез за раз: два запроса не делят процессор и память.
+        with _synth_lock:
+            audio, sample_rate = _synth(impl, prepared.segments, req, reference)
+    except models.ModelMissing as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "model_missing", "voice": exc.voice, "message": str(exc)},
+        ) from exc
     except NotImplementedError as exc:
         raise HTTPException(status_code=501, detail=str(exc)) from exc
     except ValueError as exc:
@@ -181,6 +196,8 @@ def tts(req: TtsRequest) -> TtsResponse:
     except Exception as exc:  # noqa: BLE001 — движок не должен ронять сервер
         log.exception("Синтез не удался")
         raise HTTPException(status_code=500, detail=f"Синтез не удался: {exc}") from exc
+    if not len(audio):
+        raise HTTPException(status_code=400, detail="В тексте нечего озвучивать.")
 
     job_id = uuid.uuid4().hex[:12]
     out_path = settings.output_dir / f"{job_id}.wav"
@@ -272,6 +289,21 @@ def _to_mp3(wav_path):
         mp3_path.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail="ffmpeg не смог сделать MP3.") from exc
     return mp3_path
+
+
+@api.get("/models")
+def models_status() -> dict:
+    """Состояние моделей голосов: установлена, качается, ошибка."""
+    return {"models": models.status()}
+
+
+@api.post("/models/{voice}/download")
+def models_download(voice: str) -> dict:
+    try:
+        models.start_download(voice)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Голос не найден.") from exc
+    return {"models": models.status()}
 
 
 @api.get("/history")

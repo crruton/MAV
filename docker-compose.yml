@@ -6,8 +6,6 @@ services:
   mav:
     build:
       context: .
-      args:
-        MAV_EXTRAS: ${MAV_EXTRAS:-}
     image: mav:local
     restart: unless-stopped
     ports:

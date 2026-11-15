@@ -1,7 +1,8 @@
 # 0002. Движок синтеза — kokoro-ru
 
-- Статус: accepted
+- Статус: superseded
 - Дата: 2026-11-14
+- Заменён на: [0010](0010-piper-ru-and-voice-match.md)
 
 ## Контекст
 

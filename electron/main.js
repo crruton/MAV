@@ -138,9 +138,14 @@ function startEngine() {
 
     engine.process = child;
 
+    // Хвост stderr попадает в текст ошибки на экране запуска.
+    let stderrTail = '';
     child.stderr?.on('data', (chunk) => {
       const text = chunk.toString().trim();
-      if (text) console.error(`[engine] ${text}`);
+      if (!text) return;
+      stderrTail = `${stderrTail}
+${text}`.slice(-400);
+      console.error(`[engine] ${text}`);
     });
 
     // Без обработчика отсутствующий Python роняет главный процесс.
@@ -158,7 +163,14 @@ function startEngine() {
     });
 
     const port = await waitForPort(child);
-    const health = await waitForHealth(port);
+    // Движок мог сообщить порт и сразу упасть: не ждём /health до таймаута.
+    let onEarlyExit;
+    const exited = new Promise((_resolve, reject) => {
+      onEarlyExit = (code) => reject(new Error(`Движок завершился с кодом ${code}. ${stderrTail}`));
+      child.once('exit', onEarlyExit);
+    });
+    const health = await Promise.race([waitForHealth(port), exited]);
+    child.off('exit', onEarlyExit);
 
     engine.port = port;
     engine.ready = true;

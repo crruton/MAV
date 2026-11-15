@@ -7,7 +7,6 @@
  *   mav --port 4000     другой порт
  *   mav --no-open       не открывать браузер
  *   mav --data <папка>  папка данных, по умолчанию ~/.mav
- *   mav --full          поставить модель синтеза и ударения (torch, ~1 ГБ)
  *
  * При первом запуске создаёт окружение Python в папке данных и ставит движок.
  * Нужен Python 3.10–3.12.
@@ -25,12 +24,11 @@ const START_TIMEOUT_MS = 60000;
 const INSTALL_TIMEOUT_MS = 30 * 60 * 1000;
 
 function parseArgs(argv) {
-  const options = { port: 3900, lan: false, open: true, data: path.join(os.homedir(), '.mav'), full: false };
+  const options = { port: 3900, lan: false, open: true, data: path.join(os.homedir(), '.mav') };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--lan') options.lan = true;
     else if (arg === '--no-open') options.open = false;
-    else if (arg === '--full') options.full = true;
     else if (arg === '--port') options.port = Number(argv[(i += 1)]);
     else if (arg === '--data') options.data = path.resolve(argv[(i += 1)] ?? '');
     else if (arg === '--version' || arg === '-v') {
@@ -85,10 +83,9 @@ function ensureVenv(options) {
       ? path.join(venv, 'Scripts', 'python.exe')
       : path.join(venv, 'bin', 'python');
   const stamp = path.join(venv, 'mav-version');
-  const wanted = `${VERSION}${options.full ? '+full' : ''}`;
+  const wanted = VERSION;
   const current = fs.existsSync(stamp) ? fs.readFileSync(stamp, 'utf8').trim() : '';
-  // Полная установка включает базовую: повторно ставить не нужно.
-  if (fs.existsSync(python) && (current === wanted || current === `${VERSION}+full`)) return python;
+  if (fs.existsSync(python) && current === wanted) return python;
 
   const run = (command, args) => {
     const result = spawnSync(command, args, { stdio: 'inherit', timeout: INSTALL_TIMEOUT_MS });
@@ -101,12 +98,8 @@ function ensureVenv(options) {
     console.log('MAV: создаю окружение Python. Это делается один раз.');
     run(command, [...args, '-m', 'venv', venv]);
   }
-  console.log(options.full ? 'MAV: ставлю движок и модель синтеза.' : 'MAV: ставлю движок.');
-  const target = path.join(ROOT, 'engine') + (options.full ? '[kokoro,accent]' : '');
-  const pip = [python, ['-m', 'pip', 'install', '--disable-pip-version-check', '-q', target]];
-  // Сборка torch только для процессора: без неё pip тянет гигабайты CUDA.
-  if (options.full) pip[1].push('--extra-index-url', 'https://download.pytorch.org/whl/cpu');
-  run(...pip);
+  console.log('MAV: ставлю движок.');
+  run(python, ['-m', 'pip', 'install', '--disable-pip-version-check', '-q', path.join(ROOT, 'engine')]);
   fs.writeFileSync(stamp, wanted);
   return python;
 }

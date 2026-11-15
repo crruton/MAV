@@ -16,6 +16,10 @@ _REGISTRY: dict[str, type[BaseBackend]] = {
     "stub": StubBackend,
 }
 
+from .piper_ru import PiperRuBackend
+
+_REGISTRY["piper-ru"] = PiperRuBackend
+
 # kokoro_ru импортируется лениво: он тянет torch, которого может не быть.
 try:
     from .kokoro_ru import KokoroRuBackend
@@ -42,7 +46,7 @@ def _instance(name: str) -> BaseBackend:
 def get_backend(name: str) -> BaseBackend:
     """Получить бэкенд по имени. auto — первый готовый, иначе stub."""
     if name == "auto":
-        for candidate in ("kokoro-ru", "stub"):
+        for candidate in ("piper-ru", "kokoro-ru", "stub"):
             if candidate in _REGISTRY and _instance(candidate).ready():
                 return _instance(candidate)
         return _instance("stub")

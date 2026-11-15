@@ -21,6 +21,7 @@ class StubBackend(BaseBackend):
     # Заглушка «клонирует» высоту тона референса. Нужна, чтобы проверять
     # путь согласие → профиль → синтез → журнал без модели.
     supports_cloning = True
+    cloning_method = "stub"
 
     def ready(self) -> bool:
         return True
@@ -75,25 +76,8 @@ class StubBackend(BaseBackend):
 
 
 def estimate_pitch(path) -> float:
-    """Оценить основной тон записи автокорреляцией. Диапазон 70–400 Гц."""
-    import soundfile as sf
+    """Основной тон записи. Если тон не найден — 180 Гц."""
+    from ..voice_match import median_f0, read_mono
 
-    audio, rate = sf.read(str(path), dtype="float32", always_2d=True)
-    mono = audio.mean(axis=1)
-    # Берём самый громкий отрезок в 0.2 с: там точно есть голос.
-    window = int(rate * 0.2)
-    if len(mono) <= window:
-        return 180.0
-    step = max(1, window // 2)
-    starts = range(0, len(mono) - window, step)
-    best = max(starts, key=lambda s: float(np.abs(mono[s : s + window]).sum()))
-    frame = mono[best : best + window]
-    frame = frame - frame.mean()
-    if not np.any(frame):
-        return 180.0
-    corr = np.correlate(frame, frame, mode="full")[window - 1 :]
-    low, high = int(rate / 400), int(rate / 70)
-    if high >= len(corr) or low >= high:
-        return 180.0
-    lag = low + int(np.argmax(corr[low:high]))
-    return float(rate) / lag if lag else 180.0
+    audio, rate = read_mono(path)
+    return median_f0(audio, rate) or 180.0

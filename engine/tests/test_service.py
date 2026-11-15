@@ -170,3 +170,60 @@ class TestWeb:
         response = client.get("/")
         assert response.status_code == 200
         assert "MAV" in response.text
+
+
+class TestVoiceMatch:
+    """Подстройка под голос: измерение тона, сдвиг, эквалайзер."""
+
+    @staticmethod
+    def _tone(freq, rate=22050, seconds=2.0):
+        t = np.arange(int(rate * seconds), dtype=np.float32) / rate
+        # Гармоники делают сигнал похожим на голос, а не на чистый тон.
+        return sum(np.sin(2 * np.pi * freq * k * t) / k for k in (1, 2, 3)).astype(
+            np.float32
+        ) * 0.2, rate
+
+    @pytest.mark.parametrize("freq", [95.0, 130.0, 210.0, 300.0])
+    def test_median_f0(self, freq):
+        from mav_engine.voice_match import median_f0
+
+        audio, rate = self._tone(freq)
+        assert abs(median_f0(audio, rate) - freq) / freq < 0.03
+
+    def test_silence_has_no_pitch(self):
+        from mav_engine.voice_match import median_f0
+
+        assert median_f0(np.zeros(22050, dtype=np.float32), 22050) == 0.0
+
+    def test_resample_shifts_pitch_and_length(self):
+        from mav_engine.voice_match import median_f0, resample
+
+        audio, rate = self._tone(120.0)
+        shifted = resample(audio, 1.25)
+        assert abs(len(shifted) - len(audio) / 1.25) <= 1
+        assert abs(median_f0(shifted, rate) - 150.0) < 4
+
+    def test_ratio_is_clamped(self):
+        from mav_engine.voice_match import RATIO_MAX, RATIO_MIN, pitch_ratio
+
+        assert pitch_ratio(400.0, 100.0) == RATIO_MAX
+        assert pitch_ratio(60.0, 120.0) == RATIO_MIN
+        assert pitch_ratio(0.0, 120.0) == 1.0
+
+    def test_pick_base_is_nearest(self):
+        from mav_engine.voice_match import pick_base
+
+        assert pick_base(105.0, {"denis": 125.0, "dmitri": 100.0}) == "dmitri"
+        assert pick_base(0.0, {"denis": 125.0, "dmitri": 100.0}) == "denis"
+
+    def test_equalize_moves_spectrum_toward_target(self):
+        from mav_engine.voice_match import band_levels, equalize
+
+        rng = np.random.default_rng(0)
+        noise = rng.standard_normal(22050 * 2).astype(np.float32) * 0.1
+        target = band_levels(noise, 22050)
+        target[-3:] -= 6.0  # цель глуше на верхах
+        target -= target.mean()
+        before = np.abs(band_levels(noise, 22050) - target).mean()
+        after = np.abs(band_levels(equalize(noise, 22050, target.tolist()), 22050) - target).mean()
+        assert after < before

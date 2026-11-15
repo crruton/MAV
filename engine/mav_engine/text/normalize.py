@@ -228,23 +228,135 @@ _RE_DECIMAL = re.compile(r"\b(\d+)[.,](\d+)\b")
 _PROTECT_BASE = 0xE000
 
 
-def _expand_date_num(match: re.Match[str]) -> str | None:
-    day, month, year = match.group(1), match.group(2), match.group(3)
-    d, m = int(day), int(month)
-    if not (1 <= d <= 31 and 1 <= m <= 12):
+# --- Порядковые числительные ------------------------------------------------
+
+# Именительный падеж, мужской род. Остальные формы строятся по окончанию.
+_ORD_UNITS = [
+    "", "первый", "второй", "третий", "четвёртый", "пятый", "шестой", "седьмой",
+    "восьмой", "девятый", "десятый", "одиннадцатый", "двенадцатый",
+    "тринадцатый", "четырнадцатый", "пятнадцатый", "шестнадцатый",
+    "семнадцатый", "восемнадцатый", "девятнадцатый",
+]
+_ORD_TENS = [
+    "", "", "двадцатый", "тридцатый", "сороковой", "пятидесятый",
+    "шестидесятый", "семидесятый", "восьмидесятый", "девяностый",
+]
+_ORD_HUNDREDS = [
+    "", "сотый", "двухсотый", "трёхсотый", "четырёхсотый", "пятисотый",
+    "шестисотый", "семисотый", "восьмисотый", "девятисотый",
+]
+_ORD_THOUSANDS = {1: "тысячный", 2: "двухтысячный", 3: "трёхтысячный"}
+
+# Окончания по падежам: gen — «первого», prep — «первом», neut — «первое».
+_ORD_ENDINGS = {"nom": None, "gen": "ого", "prep": "ом", "neut": "ое"}
+_ORD_THIRD = {"gen": "третьего", "prep": "третьем", "neut": "третье"}
+
+
+def _ord_case(word: str, case: str) -> str:
+    if case == "nom":
+        return word
+    if word == "третий":
+        return _ORD_THIRD[case]
+    return word[:-2] + _ORD_ENDINGS[case]
+
+
+def ordinal(n: int, case: str = "nom") -> str | None:
+    """Порядковое числительное: 2026, gen → «две тысячи двадцать шестого».
+
+    Склоняется только последнее слово. None — число не поддержано.
+    """
+    if not 0 < n < 10000:
         return None
+    thousands, rest = divmod(n, 1000)
+    if rest == 0:
+        word = _ORD_THOUSANDS.get(thousands)
+        return _ord_case(word, case) if word else None
+
+    hundreds, tail = divmod(rest, 100)
+    if tail == 0:
+        last, head = _ORD_HUNDREDS[hundreds], thousands * 1000
+    elif tail < 20:
+        last, head = _ORD_UNITS[tail], n - tail
+    elif tail % 10 == 0:
+        last, head = _ORD_TENS[tail // 10], n - tail
+    else:
+        last, head = _ORD_UNITS[tail % 10], n - tail % 10
+
+    prefix = num_to_words(head, "m") if head else ""
+    # В годах говорят «тысяча девятьсот», а не «одна тысяча девятьсот».
+    if prefix.startswith("одна тысяча"):
+        prefix = prefix[len("одна "):]
+    return f"{prefix} {_ord_case(last, case)}".strip()
+
+
+def _year_words(year: int, case: str = "gen") -> str:
+    return ordinal(year, case) or num_to_words(year, "m")
+
+
+def _fix_year(year: str) -> int:
     if len(year) == 2:
         year = "20" + year if int(year) < 50 else "19" + year
-    y = int(year)
-    return f"{num_to_words(d, 'm')} {_MONTHS_GEN[m - 1]} {num_to_words(y, 'm')} года"
+    return int(year)
+
+
+def _date_words(d: int, m: int, y: int | None) -> str | None:
+    """Дата в родительном падеже: «четырнадцатого ноября … шестого года»."""
+    if not (1 <= d <= 31 and 1 <= m <= 12):
+        return None
+    text = f"{ordinal(d, 'gen')} {_MONTHS_GEN[m - 1]}"
+    return f"{text} {_year_words(y)} года" if y else text
+
+
+def _expand_date_num(match: re.Match[str]) -> str | None:
+    return _date_words(
+        int(match.group(1)), int(match.group(2)), _fix_year(match.group(3))
+    )
 
 
 def _expand_date_iso(match: re.Match[str]) -> str | None:
-    year, month, day = match.group(1), match.group(2), match.group(3)
-    d, m = int(day), int(month)
-    if not (1 <= d <= 31 and 1 <= m <= 12):
+    return _date_words(int(match.group(3)), int(match.group(2)), int(match.group(1)))
+
+
+_MONTH_ALT = "|".join(_MONTHS_GEN)
+# «с 1 по 23 марта»: первое число в родительном, второе в среднем роде.
+_RE_DATE_RANGE = re.compile(
+    rf"\b([Сс])\s+(\d{{1,2}})\s+по\s+(\d{{1,2}})\s+({_MONTH_ALT})\b"
+)
+# «3 января», «3 января 2025», «3 января 2025 года», «3 января 2025 г.»
+_RE_DATE_TEXT = re.compile(
+    rf"\b(\d{{1,2}})\s+({_MONTH_ALT})(?:\s+(\d{{4}})(?:\s*(?:года|г\.))?)?(?![\wа-яё])"
+)
+# «2025 год», «2025 года», «2025 году», «в 2025 г.»
+_RE_YEAR = re.compile(r"\b(\d{4})\s*(годах|годы|годов|году|года|годом|год|гг\.|г\.)")
+_YEAR_CASE = {"год": "nom", "года": "gen", "году": "prep", "г.": "gen"}
+
+
+def _expand_date_range(match: re.Match[str]) -> str | None:
+    first, second = int(match.group(2)), int(match.group(3))
+    if not (1 <= first <= 31 and 1 <= second <= 31):
         return None
-    return f"{num_to_words(d, 'm')} {_MONTHS_GEN[m - 1]} {num_to_words(int(year), 'm')} года"
+    return (
+        f"{match.group(1)} {ordinal(first, 'gen')} по "
+        f"{ordinal(second, 'neut')} {match.group(4)}"
+    )
+
+
+def _expand_date_text(match: re.Match[str]) -> str | None:
+    month = _MONTHS_GEN.index(match.group(2)) + 1
+    year = int(match.group(3)) if match.group(3) else None
+    return _date_words(int(match.group(1)), month, year)
+
+
+def _expand_year(match: re.Match[str]) -> str | None:
+    year, word = int(match.group(1)), match.group(2)
+    case = _YEAR_CASE.get(word)
+    # Множественное число («1990 годах») оставляем как есть: форм слишком много.
+    if case is None or not 1000 <= year <= 2999:
+        return None
+    words = ordinal(year, case)
+    if words is None:
+        return None
+    return f"{words} {'года' if word == 'г.' else word}"
 
 
 def _expand_time(match: re.Match[str]) -> str | None:
@@ -378,7 +490,12 @@ def normalize(text: str) -> str:
 
     # Порядок важен: сначала составные шаблоны, потом одиночные числа.
     result = sub_or_protect(_RE_DATE_ISO, _expand_date_iso, result)
+    # «01.05.1990 г.»: слово «года» уже есть в раскрытой дате.
+    result = re.sub(r"(\d[./]\d{2,4})\s*(?:года|г\.)", r"\1", result)
     result = sub_or_protect(_RE_DATE_NUM, _expand_date_num, result)
+    result = sub_or_protect(_RE_DATE_RANGE, _expand_date_range, result)
+    result = sub_or_protect(_RE_DATE_TEXT, _expand_date_text, result)
+    result = sub_or_protect(_RE_YEAR, _expand_year, result)
     result = sub_or_protect(_RE_TIME, _expand_time, result)
     result = sub_or_protect(_RE_MONEY, _expand_money, result)
     result = sub_or_protect(_RE_PERCENT, _expand_percent, result)

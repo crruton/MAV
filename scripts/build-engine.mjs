@@ -5,8 +5,8 @@
  * внутри. electron-builder кладёт её в resources/engine, и приложению не нужен
  * Python на компьютере пользователя (ADR-0008).
  *
- * Собирается то, что стоит в окружении: с `engine[kokoro,accent]` в сборку
- * попадут torch и модель ударений, без них — только бэкенд stub.
+ * В сборку входят движок piper-ru (sherpa-onnx) и голос «Денис». Torch не
+ * нужен. Пакеты `kokoro` и `ruaccent` добавляются, если стоят в окружении.
  *
  * Запуск: npm.cmd run build:engine
  * Нужен пакет pyinstaller: pip install pyinstaller
@@ -25,16 +25,43 @@ const TIMEOUT_MS = 30 * 60 * 1000;
 // PyInstaller разделяет источник и назначение: «;» на Windows, «:» иначе.
 const sep = process.platform === 'win32' ? ';' : ':';
 
-// Тяжёлые пакеты добавляются, только если они установлены.
-const optional = ['kokoro', 'ruaccent', 'misaki', 'onnxruntime'];
-const probe = spawnSync(
-  process.execPath,
-  [
-    path.join(ROOT, 'scripts', 'py.mjs'),
-    '-c',
-    `import importlib.util as u; print(",".join(m for m in ${JSON.stringify(optional)} if u.find_spec(m)))`,
-  ],
-  { encoding: 'utf8', timeout: 60000 },
+// Голос по умолчанию кладётся в сборку: приложение говорит сразу после
+// установки, без интернета. Остальные голоса докачиваются из интерфейса.
+const VOICE = 'vits-piper-ru_RU-denis-medium';
+const VOICE_URL = `https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${VOICE}.tar.bz2`;
+const MODELS = path.join(ROOT, 'build', 'models');
+
+function py(code, timeout = 60000) {
+  return spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'py.mjs'), '-c', code], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    timeout,
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+}
+
+if (!fs.existsSync(path.join(MODELS, VOICE, 'tokens.txt'))) {
+  console.log(`Скачиваю голос по умолчанию: ${VOICE}`);
+  fs.mkdirSync(MODELS, { recursive: true });
+  const fetched = py(
+    [
+      'import tarfile, urllib.request',
+      `with urllib.request.urlopen(${JSON.stringify(VOICE_URL)}, timeout=60) as response:`,
+      '    with tarfile.open(fileobj=response, mode="r|bz2") as tar:',
+      `        tar.extractall(${JSON.stringify(MODELS)}, filter="data")`,
+    ].join('\n'),
+    TIMEOUT_MS,
+  );
+  if (fetched.status !== 0) {
+    console.error('Не удалось скачать голос. Проверьте доступ к github.com.');
+    process.exit(1);
+  }
+}
+
+// Необязательные пакеты добавляются, только если они установлены.
+const optional = ['kokoro', 'ruaccent', 'misaki'];
+const probe = py(
+  `import importlib.util as u; print(",".join(m for m in ${JSON.stringify(optional)} if u.find_spec(m)))`,
 );
 const present = (probe.stdout ?? '').trim().split(',').filter(Boolean);
 
@@ -48,14 +75,16 @@ const args = [
   '--specpath', WORK,
   '--paths', path.join(ROOT, 'engine'),
   '--add-data', `${path.join(ROOT, 'renderer')}${sep}mav_engine/web`,
+  '--add-data', `${path.join(MODELS, VOICE)}${sep}mav_engine/models/${VOICE}`,
   '--collect-submodules', 'uvicorn',
+  '--collect-all', 'sherpa_onnx',
   '--collect-data', '_soundfile_data',
   '--hidden-import', 'mav_engine.backends.kokoro_ru',
   ...present.flatMap((name) => ['--collect-all', name]),
   path.join(ROOT, 'engine', 'run_engine.py'),
 ];
 
-console.log(`Сборка движка. Дополнительные пакеты: ${present.join(', ') || 'нет (только stub)'}`);
+console.log(`Сборка движка. Дополнительные пакеты: ${present.join(', ') || 'нет'}`);
 fs.rmSync(OUT, { recursive: true, force: true });
 const result = spawnSync(process.execPath, args, { cwd: ROOT, stdio: 'inherit', timeout: TIMEOUT_MS });
 if (result.status !== 0) {

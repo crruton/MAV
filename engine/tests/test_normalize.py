@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from mav_engine.text.normalize import num_to_words, normalize, restore_yo
 
 
@@ -71,13 +73,13 @@ class TestPluralAgreement:
 class TestDates:
     def test_dot_date(self):
         result = normalize("12.05.2024")
-        assert "двенадцать" in result
+        assert "двенадцатого мая" in result
         assert "мая" in result
-        assert "две тысячи двадцать четыре" in result
+        assert "две тысячи двадцать четвёртого года" in result
 
     def test_iso_date(self):
         result = normalize("2024-03-08")
-        assert "восемь" in result
+        assert "восьмого марта" in result
         assert "марта" in result
 
     def test_invalid_date_untouched(self):
@@ -190,3 +192,28 @@ class TestWhitespace:
 
     def test_punctuation_spacing(self):
         assert normalize("привет ,мир") == "привет, мир"
+
+
+class TestOrdinalDates:
+    """Даты читаются порядковыми числительными, а не количественными."""
+
+    @pytest.mark.parametrize(
+        "source, expected",
+        [
+            ("14.11.2026", "четырнадцатого ноября две тысячи двадцать шестого года"),
+            ("01.05.1990 г.", "первого мая тысяча девятьсот девяностого года"),
+            ("2000-01-03", "третьего января двухтысячного года"),
+            ("3 января 2025 года", "третьего января две тысячи двадцать пятого года"),
+            ("Приеду 23 февраля.", "Приеду двадцать третьего февраля."),
+            ("с 1 по 23 марта", "с первого по двадцать третье марта"),
+            ("в 2025 году", "в две тысячи двадцать пятом году"),
+            ("2010 год", "две тысячи десятый год"),
+            ("до 1900 года", "до тысяча девятисотого года"),
+            ("в 1812 г.", "в тысяча восемьсот двенадцатого года"),
+        ],
+    )
+    def test_dates(self, source, expected):
+        assert normalize(source) == expected
+
+    def test_plural_years_untouched(self):
+        assert "1990" in normalize("в 1990 годах")

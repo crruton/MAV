@@ -14,10 +14,12 @@ dependencies = [
     "pydantic>=2.6",
     "numpy>=1.24",
     "soundfile>=0.12",
+    # Русский синтез без torch. Ветка 1.x: в 2.x нет встроенного фонемизатора.
+    "sherpa-onnx>=1.12,<2",
 ]
 
 [project.optional-dependencies]
-# Реальный синтез. Ставится отдельно: тянет torch ~200 МБ.
+# Запасной движок kokoro-ru. Не проверен, тянет torch.
 kokoro = [
     "torch>=2.2",
     "kokoro>=0.9.4",

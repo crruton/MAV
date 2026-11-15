@@ -32,6 +32,8 @@ class BaseBackend(ABC):
     name: str = "base"
     # Умеет ли бэкенд синтезировать голосом из референса (ADR-0007).
     supports_cloning: bool = False
+    # Как именно: voice-match — подстройка тона и окраски, stub — заглушка.
+    cloning_method: str = ""
 
     @abstractmethod
     def ready(self) -> bool:

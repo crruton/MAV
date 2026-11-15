@@ -9,12 +9,15 @@ RUN apt-get update \
 WORKDIR /app
 COPY engine/pyproject.toml engine/pyproject.toml
 COPY engine/mav_engine engine/mav_engine
+RUN pip install --no-cache-dir ./engine
 
-# Пусто — только каркас с бэкендом stub. "kokoro,accent" — русский синтез.
-ARG MAV_EXTRAS=""
-RUN pip install --no-cache-dir \
-      --extra-index-url https://download.pytorch.org/whl/cpu \
-      "./engine${MAV_EXTRAS:+[$MAV_EXTRAS]}"
+# Голос по умолчанию входит в образ: сервис говорит сразу, без докачки.
+# Остальные голоса скачиваются из интерфейса в том /data.
+ARG MAV_VOICE=vits-piper-ru_RU-denis-medium
+ADD https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${MAV_VOICE}.tar.bz2 /tmp/voice.tar.bz2
+RUN mkdir -p /app/models \
+ && python -m tarfile -e /tmp/voice.tar.bz2 /app/models \
+ && rm /tmp/voice.tar.bz2
 
 COPY renderer /app/web
 
@@ -25,6 +28,7 @@ ENV MAV_HOST=0.0.0.0 \
     MAV_PORT=3900 \
     MAV_DATA_DIR=/data \
     MAV_WEB_DIR=/app/web \
+    MAV_BUNDLED_MODEL_DIR=/app/models \
     PYTHONUNBUFFERED=1
 
 VOLUME /data

@@ -12,6 +12,7 @@ const native = window.mav ?? null;
 const KEY_STORAGE = 'mav-key';
 const PREFS_STORAGE = 'mav-prefs';
 const TTS_TIMEOUT_MS = 300000;
+const MODEL_TIMEOUT_MS = 15 * 60 * 1000;
 // На телефоне нет Ctrl+Enter: подсказку о клавишах не показываем.
 const IDLE_HINT = window.matchMedia('(pointer: coarse)').matches ? '' : 'Ctrl+Enter — озвучить';
 
@@ -93,9 +94,11 @@ function plural(n, one, few, many) {
 // --- HTTP ------------------------------------------------------------------
 
 class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, info = {}) {
     super(message);
     this.status = status;
+    this.code = info.code ?? '';
+    this.voice = info.voice ?? '';
   }
 }
 
@@ -130,8 +133,10 @@ async function api(path, { method = 'GET', body, timeoutMs = 15000 } = {}) {
     data = { detail: text.slice(0, 300) };
   }
   if (!response.ok) {
-    const detail = typeof data.detail === 'string' ? data.detail : `Ошибка ${response.status}`;
-    throw new ApiError(detail, response.status);
+    // Подробность — строка или объект { code, message, … }.
+    const info = data.detail && typeof data.detail === 'object' ? data.detail : {};
+    const detail = typeof data.detail === 'string' ? data.detail : info.message;
+    throw new ApiError(detail || `Ошибка ${response.status}`, response.status, info);
   }
   return data;
 }
@@ -190,9 +195,11 @@ async function refreshHealth() {
   const conn = $('conn');
   try {
     state.health = await api('/health', { timeoutMs: 8000 });
-    const accent = state.health.accent_available ? 'ударения есть' : 'без ударений';
-    conn.className = 'conn ok';
-    $('conn-text').textContent = `${state.health.backend} · ${accent}`;
+    const stub = state.health.backend === 'stub';
+    conn.className = stub ? 'conn' : 'conn ok';
+    $('conn-text').textContent = stub
+      ? 'Движок синтеза не установлен: вместо речи тон'
+      : `Готов · ${state.health.backend}`;
     return true;
   } catch (error) {
     state.health = null;
@@ -204,6 +211,7 @@ async function refreshHealth() {
 
 async function loadVoices() {
   const select = $('voice-select');
+  const previous = select.value;
   const data = await api('/voices');
   state.voices = data.voices ?? [];
 
@@ -216,12 +224,13 @@ async function loadVoices() {
     if (voices.length === 0) continue;
     const group = el('optgroup', { label });
     for (const voice of voices) {
-      group.append(el('option', { value: voice.id, text: voice.name }));
+      const note = voice.installed ? '' : ` · скачать ${voice.size_mb} МБ`;
+      group.append(el('option', { value: voice.id, text: `${voice.name}${note}` }));
     }
     select.append(group);
   }
 
-  const saved = readPrefs().voice;
+  const saved = previous || readPrefs().voice;
   if (saved && state.voices.some((voice) => voice.id === saved)) select.value = saved;
 }
 
@@ -317,7 +326,7 @@ function userBubble(text) {
 
 function assistantMessage(name, content, cloned = false) {
   const head = el('div', { class: 'msg-name' }, [el('span', { text: name })]);
-  if (cloned) head.append(el('span', { class: 'badge', text: 'клонированный голос' }));
+  if (cloned) head.append(el('span', { class: 'badge', text: 'подстройка под голос' }));
   return el('div', { class: 'msg msg-assistant' }, [
     el('div', { class: 'avatar', 'aria-hidden': 'true', text: 'M' }),
     el('div', { class: 'msg-body' }, [head, content]),
@@ -360,8 +369,10 @@ function showItem(item) {
     `синтез ${item.elapsed_sec.toFixed(1)} с`,
     `RTF ${rtf.toFixed(2)}`,
     `${item.segments} ${plural(item.segments, 'фраза', 'фразы', 'фраз')}`,
-    item.accent_applied ? 'ударения расставлены' : 'без ударений',
-  ].join(' · ');
+    item.accent_applied ? 'ударения расставлены' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   const result = el('div', { class: 'result' }, [
     wave,
@@ -459,24 +470,45 @@ async function synthesize() {
     return;
   }
 
-  const voiceName = $('voice-select').selectedOptions[0]?.textContent ?? '';
+  const voiceId = $('voice-select').value;
+  const voice = state.voices.find((entry) => entry.id === voiceId);
+  const voiceName = voice?.name ?? '';
   // Счётчик секунд честнее анимации: видно, что работа идёт и сколько уже.
   const typing = el('div', { class: 'typing', text: 'Синтезирую…' });
-  const startedAt = Date.now();
-  const ticker = setInterval(() => {
-    typing.textContent = `Синтезирую… ${Math.round((Date.now() - startedAt) / 1000)} с`;
-  }, 1000);
+  let ticker = null;
+  const startTicker = () => {
+    const startedAt = Date.now();
+    typing.textContent = 'Синтезирую…';
+    ticker = setInterval(() => {
+      typing.textContent = `Синтезирую… ${Math.round((Date.now() - startedAt) / 1000)} с`;
+    }, 1000);
+  };
   state.activeId = null;
   $('messages').replaceChildren(userBubble(text), assistantMessage(`MAV · ${voiceName}`, typing));
   renderSessions();
   setBusy(true);
 
-  try {
-    const item = await api('/tts', {
+  const request = () =>
+    api('/tts', {
       method: 'POST',
-      body: { text, voice: $('voice-select').value, speed: Number($('speed-select').value) },
+      body: { text, voice: voiceId, speed: Number($('speed-select').value) },
       timeoutMs: TTS_TIMEOUT_MS,
     });
+
+  try {
+    if (voice && !voice.installed) await downloadVoice(voiceId, typing);
+    startTicker();
+    let item;
+    try {
+      item = await request();
+    } catch (error) {
+      // Своему голосу нужен встроенный: движок называет, какой скачать.
+      if (error.code !== 'model_missing') throw error;
+      clearInterval(ticker);
+      await downloadVoice(error.voice, typing);
+      startTicker();
+      item = await request();
+    }
     const entry = { ...item, text };
     state.history.unshift(entry);
     setInput('');
@@ -495,6 +527,26 @@ async function synthesize() {
     clearInterval(ticker);
     setBusy(false);
   }
+}
+
+/** Скачать модель голоса и показать ход загрузки в ленте. */
+async function downloadVoice(voiceId, status) {
+  const megabytes = (bytes) => Math.round(bytes / 1048576);
+  let data = await api(`/models/${voiceId}/download`, { method: 'POST' });
+  const deadline = Date.now() + MODEL_TIMEOUT_MS;
+  for (;;) {
+    const model = data.models.find((entry) => entry.voice === voiceId);
+    if (!model) throw new ApiError('Голос не найден.', 404);
+    if (model.state === 'installed') break;
+    if (model.state === 'error') throw new ApiError(model.error, 0);
+    status.textContent = model.total
+      ? `Скачиваю голос «${model.name}»: ${megabytes(model.done)} из ${megabytes(model.total)} МБ. Это нужно один раз.`
+      : `Скачиваю голос «${model.name}»…`;
+    if (Date.now() > deadline) throw new ApiError('Голос скачивается слишком долго. Проверьте интернет.', 0);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    data = await api('/models');
+  }
+  await loadVoices();
 }
 
 // --- Окна ------------------------------------------------------------------
@@ -671,11 +723,18 @@ async function showVoices() {
   const consent = el('input', { type: 'checkbox' });
 
   const body = [
+    el('p', {
+      class: 'hint-text',
+      text:
+        state.health?.cloning_method === 'voice-match'
+          ? 'MAV подстраивает высоту и окраску встроенного голоса под вашу запись. Получается похоже, но это не точная копия голоса.'
+          : 'Озвучка голосом из вашей записи.',
+    }),
     state.health?.cloning_available
       ? null
       : el('div', {
           class: 'notice',
-          text: 'Модель клонирования на этом компьютере не установлена. Голос сохранится, но озвучивать им пока нельзя.',
+          text: 'На этом компьютере озвучка своим голосом недоступна. Голос сохранится, но использовать его пока нельзя.',
         }),
     list,
     el('h3', { text: 'Новый голос' }),
@@ -688,7 +747,7 @@ async function showVoices() {
     el('label', { class: 'check' }, [
       consent,
       el('span', {
-        text: 'Владелец голоса разрешил создать копию своего голоса. Запись о согласии сохранится в журнале.',
+        text: 'Владелец голоса разрешил использовать запись для озвучки. Согласие сохранится в журнале.',
       }),
     ]),
   ];
@@ -740,7 +799,7 @@ async function showVoices() {
 const JOURNAL_LABELS = {
   profile_created: 'Создан голос',
   profile_deleted: 'Удалён голос',
-  clone_synthesis: 'Озвучка клонированным голосом',
+  clone_synthesis: 'Озвучка своим голосом',
 };
 
 async function showJournal() {
@@ -768,11 +827,11 @@ async function showJournal() {
     );
   }
   openModal({
-    title: 'Журнал клонирования',
+    title: 'Журнал своих голосов',
     body: [
       el('p', {
         class: 'hint-text',
-        text: 'Здесь записано каждое создание, удаление и использование клонированного голоса.',
+        text: 'Здесь записано каждое создание, удаление и использование своего голоса.',
       }),
       items.length ? list : el('p', { class: 'hint-text', text: 'Записей пока нет.' }),
     ],
@@ -789,7 +848,7 @@ async function showSettings() {
         ['Версия', info?.version ?? health.version],
         ['Движок синтеза', `${health.backend}${health.backend_ready ? '' : ' (не готов)'}`],
         ['Ударения', health.accent_available ? 'расставляются' : 'модуль не установлен'],
-        ['Клонирование', health.cloning_available ? `доступно (${health.cloning_backend})` : 'модель не установлена'],
+        ['Свой голос', health.cloning_available ? (health.cloning_method === 'voice-match' ? 'подстройка высоты и окраски' : 'доступно') : 'недоступно'],
         ['Экспорт MP3', yes(health.mp3_available)],
         ['Защита ключом', yes(health.auth_required)],
         ['Адрес', window.location.origin],

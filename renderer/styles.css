@@ -306,16 +306,41 @@ button { cursor: pointer; }
 
 /* ---------- узкое окно ---------- */
 
+/* ---------- планшет и узкое окно ---------- */
+
 @media (max-width: 1100px) {
-  .model-select { min-width: 160px; }
-  .runtime-select { min-width: 140px; }
+  .sidebar { width: 232px; min-width: 232px; }
+  .model-select { min-width: 150px; }
+  .runtime-select { min-width: 130px; }
+  .topbar { padding: 8px 12px; }
+  .topbar-row { gap: 10px; }
+  .top-left { gap: 10px; flex-wrap: nowrap; }
+  .model-wrap { gap: 6px; }
 }
 
-/* ---------- телефон (iPhone 12: 390×844) ---------- */
+@media (max-width: 900px) {
+  .model-label { display: none; }
+  /* Списки сжимаются, а не наезжают на кнопки справа. */
+  .top-left { flex: 1 1 0; }
+  .model-wrap { flex: 1 1 0; }
+  .model-select, .runtime-select { min-width: 0; max-width: none; width: 100%; }
+}
 
-@media (max-width: 760px) {
+/* ---------- большой монитор ---------- */
+
+@media (min-width: 1800px) {
+  .sidebar { width: 300px; min-width: 300px; }
+  .messages > *, .composer { width: min(960px, calc(100% - 48px)); }
+}
+
+/* ---------- телефон (iPhone 12: 390×844 и 844×390) ----------
+   Низкое окно — тот же режим: в альбомной ориентации телефона боковая панель
+   и высокая шапка не оставляют места ленте. */
+
+@media (max-width: 760px), (max-height: 480px) {
   /* Поля ввода 16px: иначе Safari увеличивает страницу при фокусе. */
   .composer textarea, .model-select, .field input { font-size: 16px; }
+  .field input { min-height: 44px; }
 
   .sidebar {
     position: fixed; inset: 0 auto 0 0; z-index: 40;
@@ -370,4 +395,38 @@ button { cursor: pointer; }
   .modal-foot .btn, .list-item .btn { min-height: 44px; }
   .kv { grid-template-columns: 1fr; gap: 2px 0; }
   .kv dd { margin-bottom: 8px; }
+}
+
+/* ---------- альбомная ориентация телефона ---------- */
+
+@media (max-height: 480px) {
+  .topbar {
+    padding-left: calc(10px + env(safe-area-inset-left, 0px));
+    padding-right: calc(10px + env(safe-area-inset-right, 0px));
+  }
+  .topbar-row-main { flex-wrap: nowrap; }
+  .topbar-row-actions { flex: 0 0 auto; }
+  .topbar-row-actions .btn.ghost { flex: 0 0 auto; }
+  .messages, .composer-wrap {
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+  .messages { padding-top: 10px; }
+  .empty { padding-top: 0; }
+  .empty-mark { display: none; }
+  .empty h1 { font-size: 20px; margin-bottom: 4px; }
+  .hints { margin-top: 12px; }
+  .waveform { height: 56px; }
+  .composer textarea { max-height: 28vh; }
+  .modal { max-height: 96dvh; }
+}
+
+/* ---------- маленький телефон (320–360 px) ---------- */
+
+@media (max-width: 360px) {
+  .topbar-row-actions .btn.ghost { padding: 8px 6px; font-size: 13px; }
+  .hint { padding: 10px 12px; font-size: 12.5px; }
+  .empty h1 { font-size: 20px; }
+  .modal-head, .modal-body { padding-left: 14px; padding-right: 14px; }
+  .modal-foot { padding-left: 14px; padding-right: 14px; }
 }
