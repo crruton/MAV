@@ -1,7 +1,7 @@
 """Конвейер подготовки текста.
 
-словарь → ударения из текста → нормализация → ё → RUAccent (если есть) →
-фразы. Фонемы `[[…]]` прячутся на время нормализации: она не должна их
+словарь → ударения из текста → латиница → нормализация → ё → RUAccent
+(если есть) → фразы. Фонемы `[[…]]` прячутся на время нормализации: она не должна их
 трогать.
 """
 
@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from .. import dictionary, stress
 from ..config import settings
 from . import accent as accent_mod
+from .latin import read_latin
 from .normalize import normalize, restore_yo
 from .split import split
 
@@ -54,7 +55,7 @@ def prepare(text: str, use_accent: bool = True, use_dictionary: bool = True) -> 
     source = stress.to_acute(source)
     hidden, blocks = _hide_blocks(source)
 
-    normalized = restore_yo(normalize(hidden))
+    normalized = restore_yo(normalize(read_latin(hidden)))
     accented, applied = normalized, False
     if use_accent:
         accented, applied = accent_mod.accent(normalized)

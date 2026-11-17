@@ -23,6 +23,7 @@ router = APIRouter(prefix="/v1")
 
 MODEL_IDS = ("mav-tts", "tts-1", "tts-1-hd", "gpt-4o-mini-tts")
 Format = Literal["mp3", "opus", "aac", "flac", "wav", "pcm"]
+STREAM_FORMATS = ("wav", "pcm", "mp3")
 
 
 class SpeechRequest(BaseModel):
@@ -32,7 +33,7 @@ class SpeechRequest(BaseModel):
     response_format: Format = "mp3"
     speed: float = Field(1.0, ge=0.25, le=4.0, description="Множитель темпа")
     instructions: str | None = Field(None, description="Принимается и не используется")
-    stream: bool = Field(False, description="Отдавать по фразам: только wav и pcm")
+    stream: bool = Field(False, description="Отдавать по фразам: wav, pcm и mp3")
     settings: dict | None = Field(None, description="Разовые настройки голоса поверх сохранённых")
 
 
@@ -123,8 +124,8 @@ def speech(req: SpeechRequest, principal: auth.Principal = Depends(auth.require(
         overrides["speed"] = max(0.5, min(2.0, base * req.speed))
 
     if req.stream:
-        if req.response_format not in ("wav", "pcm"):
-            _fail(400, "Поток — только для wav и pcm.", "stream_format")
+        if req.response_format not in STREAM_FORMATS:
+            _fail(400, "Поток — только для wav, pcm и mp3.", "stream_format")
         voice, rate, chunks = _run(lambda: synthesizer.stream(req.input, req.voice, overrides or None))
         out_rate = audio.PCM_RATE if req.response_format == "pcm" else rate
 
@@ -135,11 +136,16 @@ def speech(req: SpeechRequest, principal: auth.Principal = Depends(auth.require(
                 yield audio.wav_stream_header(out_rate)
             for sound, chunk_rate in chunks:
                 seconds += len(sound) / chunk_rate
-                yield audio.pcm16(audio.change_rate(sound, chunk_rate, out_rate))
+                if req.response_format == "mp3":
+                    # Кадры MP3 независимы: файлы фраз склеиваются в один поток.
+                    yield audio.strip_mp3_info(audio.encode(sound, chunk_rate, "mp3"))
+                else:
+                    yield audio.pcm16(audio.change_rate(sound, chunk_rate, out_rate))
             auth.record_usage(principal, chars, seconds)
 
         media = audio.FORMATS[req.response_format][1]
-        return StreamingResponse(body(), media_type=media, headers=_headers(voice, None, out_rate))
+        rate_header = out_rate if req.response_format != "mp3" else None
+        return StreamingResponse(body(), media_type=media, headers=_headers(voice, None, rate_header))
 
     data, voice, duration, hit = _run(
         lambda: synthesizer.render_encoded(req.input, req.voice, req.response_format, overrides or None)

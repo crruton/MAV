@@ -153,6 +153,32 @@ def wav_stream_header(rate: int) -> bytes:
     )
 
 
+_MP3_BITRATES = {
+    1: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+    2: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+}
+_MP3_RATES = {3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000]}
+
+
+def strip_mp3_info(data: bytes) -> bytes:
+    """Убрать служебный кадр Xing или Info в начале MP3.
+
+    В нём записано число кадров файла. Если склеить файлы фраз в поток,
+    строгие декодеры по этому числу остановятся после первой фразы.
+    """
+    if len(data) < 4 or data[0] != 0xFF or (data[1] & 0xE0) != 0xE0:
+        return data
+    version = (data[1] >> 3) & 0b11  # 3 — MPEG1, 2 — MPEG2, 0 — MPEG2.5
+    bitrate_index, rate_index = data[2] >> 4, (data[2] >> 2) & 0b11
+    if version == 1 or rate_index == 3 or bitrate_index in (0, 15):
+        return data
+    bitrate = _MP3_BITRATES[1 if version == 3 else 2][bitrate_index] * 1000
+    rate = _MP3_RATES[version][rate_index]
+    size = (144 if version == 3 else 72) * bitrate // rate + ((data[2] >> 1) & 1)
+    head = data[:size]
+    return data[size:] if (b"Xing" in head or b"Info" in head) else data
+
+
 def pcm16(audio: np.ndarray) -> bytes:
     return (np.clip(audio, -1.0, 1.0) * 32767).astype("<i2").tobytes()
 

@@ -150,8 +150,21 @@ class TestSpeechApi:
             body = b"".join(response.iter_bytes())
         assert body[:4] == b"RIFF" and len(body) > 44 + 24000
 
-    def test_stream_only_wav_pcm(self, client):
-        assert _speech(client, stream=True, response_format="mp3").status_code == 400
+    def test_stream_mp3_decodes_whole(self, client):
+        text = "Раз. Два. Три."
+        with client.stream(
+            "POST", "/v1/audio/speech",
+            json={"input": text, "voice": "sveta", "response_format": "mp3", "stream": True},
+        ) as response:
+            body = b"".join(response.iter_bytes())
+        whole = _speech(client, input=text, response_format="wav")
+        from tests.test_audio import _ffmpeg_seconds
+
+        assert b"Xing" not in body
+        assert abs(_ffmpeg_seconds(body) - float(whole.headers["X-MAV-Duration"])) < 0.3
+
+    def test_stream_unsupported_format(self, client):
+        assert _speech(client, stream=True, response_format="flac").status_code == 400
 
     def test_phonemize(self, client):
         data = client.post("/v1/phonemize", json={"text": "Раз. Два.", "voice": "sveta"}).json()

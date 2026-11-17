@@ -24,6 +24,20 @@ from tests.conftest import speech_like
 RATE = 22050
 
 
+def _ffmpeg_seconds(data: bytes) -> float:
+    """Длительность полным декодированием: так читают браузеры."""
+    import shutil
+    import subprocess
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("нет ffmpeg")
+    pcm = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", "pipe:0", "-f", "s16le", "-ac", "1", "-ar", str(RATE), "-"],
+        input=data, capture_output=True, check=True,
+    ).stdout
+    return len(pcm) / 2 / RATE
+
+
 def _tone(freq, seconds=2.0, rate=RATE):
     t = np.arange(int(rate * seconds), dtype=np.float32) / rate
     return (sum(np.sin(2 * np.pi * freq * k * t) / k for k in (1, 2, 3)) * 0.2).astype(np.float32)
@@ -48,6 +62,12 @@ class TestFormats:
     def test_unknown_format(self):
         with pytest.raises(ValueError):
             audio.encode(_tone(150), RATE, "wma")
+
+    def test_mp3_pieces_concatenate(self):
+        first = audio.strip_mp3_info(audio.encode(_tone(150), RATE, "mp3"))
+        second = audio.strip_mp3_info(audio.encode(_tone(200), RATE, "mp3"))
+        assert b"Xing" not in first[:400] and b"Xing" not in second[:400]
+        assert abs(_ffmpeg_seconds(first + second) - 4.0) < 0.2
 
     def test_rate_change_keeps_pitch(self):
         moved = audio.change_rate(_tone(150), RATE, 24000)

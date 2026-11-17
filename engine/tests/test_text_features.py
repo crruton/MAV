@@ -117,3 +117,48 @@ class TestSsml:
     def test_invalid_rejected(self, bad):
         with pytest.raises(ssml.SsmlError):
             ssml.parse(bad)
+
+
+class TestLatin:
+    @pytest.mark.parametrize(
+        "source, expected",
+        [
+            ("API", "эй пи ай"),
+            ("OpenAI", "опен эй ай"),
+            ("iPhone", "айфон"),
+            ("Docker", "докер"),
+            ("script", "скрипт"),
+            ("Mix", "микс"),
+        ],
+    )
+    def test_words(self, source, expected):
+        from mav_engine.text.latin import read_latin
+
+        assert read_latin(source) == expected
+
+    @pytest.mark.parametrize(
+        "source, expected",
+        [
+            ("В XIX веке", "В девятнадцатом веке"),
+            ("XX век", "двадцатый век"),
+            ("Пётр I и Николай II", "Пётр первый и Николай второй"),
+            ("Канал DC", "Канал ди си"),
+        ],
+    )
+    def test_roman_numerals_only_in_context(self, source, expected):
+        from mav_engine.text.latin import read_latin
+
+        assert read_latin(source) == expected
+
+    def test_digits_after_letters_left_for_numbers(self):
+        assert "эм пи три" in prepare("Плеер MP3.").segments[0]
+
+    def test_dictionary_wins_over_latin(self):
+        dictionary.save([dictionary.Entry(word="MAV", say="мав")])
+        try:
+            assert prepare("MAV").segments == ["мав"]
+        finally:
+            dictionary.save([])
+
+    def test_phoneme_blocks_untouched(self):
+        assert "[[ˈajtʲi]]" in prepare("Это [[ˈajtʲi]].").segments[0]

@@ -7,6 +7,11 @@
 
 ### Added
 
+- Чтение латиницы (ADR-0015): аббревиатуры по буквам, известные слова,
+  транслитерация, римские цифры в контексте. Модуль `text/latin.py`.
+- Поток mp3: `"stream": true` с `response_format: "mp3"`. Служебный кадр
+  Xing убирается из каждой фразы (`audio.strip_mp3_info`).
+
 - Этап 2 — продакшен-сервис TTS (бэклог G–J, ADR 0012–0014):
   - Публичный API `/v1`: `POST /v1/audio/speech` в формате OpenAI, форматы
     mp3, wav, flac, opus, aac, pcm, поток wav и pcm, разовые `settings`.

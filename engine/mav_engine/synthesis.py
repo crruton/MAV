@@ -330,12 +330,20 @@ class Synthesizer:
         def generate():
             started = time.perf_counter()
             total = 0
+            pending = np.zeros(0, dtype=np.float32)
             with self.gate.slot():
                 for sound, chunk_rate in self._chunks(voice, steps):
-                    if len(sound):
-                        sound = self._finish(voice, sound, chunk_rate)
-                        total += len(sound)
-                        yield sound, chunk_rate
+                    if not np.any(sound):
+                        # Паузу отдаём вместе со следующей фразой: меньше кусков.
+                        pending = np.concatenate([pending, sound])
+                        continue
+                    sound = np.concatenate([pending, self._finish(voice, sound, chunk_rate)])
+                    pending = np.zeros(0, dtype=np.float32)
+                    total += len(sound)
+                    yield sound, chunk_rate
+                if len(pending):
+                    total += len(pending)
+                    yield pending, rate
             metrics.observe("mav_synth_seconds", time.perf_counter() - started)
             metrics.inc("mav_audio_seconds_total", total / rate)
 
