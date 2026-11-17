@@ -124,9 +124,18 @@ async function main() {
     check('движок отвечает на /health', health.status === 'ok', health.version);
     check('бэкенд stub доступен', health.backends.includes('stub'));
 
-    const voicesResponse = await fetch(`http://127.0.0.1:${port}/voices?backend=stub`);
+    const voicesResponse = await fetch(`http://127.0.0.1:${port}/v1/voices`);
     const voices = await voicesResponse.json();
-    check('список голосов получен', voices.voices.length >= 2, `${voices.voices.length} шт.`);
+    check('список голосов получен', voices.data.length >= 2, `${voices.data.length} шт.`);
+
+    const speech = await fetch(`http://127.0.0.1:${port}/v1/audio/speech`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'tts-1', input: 'Проверка API.', voice: 'alloy' }),
+      signal: AbortSignal.timeout(60000),
+    });
+    const mp3 = Buffer.from(await speech.arrayBuffer());
+    check('API /v1/audio/speech отдаёт mp3', speech.ok && mp3.length > 500, `${mp3.length} байт`);
 
     const ttsResponse = await fetch(`http://127.0.0.1:${port}/tts`, {
       method: 'POST',
@@ -134,7 +143,6 @@ async function main() {
       body: JSON.stringify({
         text: 'Проверка синтеза. Встреча в 14:30, 5 книг и 2 рубля.',
         voice: 'sveta',
-        backend: 'stub',
       }),
       signal: AbortSignal.timeout(60000),
     });

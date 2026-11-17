@@ -1,12 +1,9 @@
-"""Бэкенд piper-ru: русский синтез на CPU без torch.
+"""Бэкенд piper-ru: голоса Piper (VITS) через piper-tts, без torch.
 
-Модели: голоса Piper (VITS) для ru_RU, запуск через sherpa-onnx.
-Замер на 4 ядрах, 2 потока: RTF 0.07, память процесса 230–300 МБ (ADR-0010).
-Частота дискретизации 22,05 кГц.
+piper-tts даёт фонемизатор espeak-ng и принимает фонемы на вход. Поэтому
+ударения и словарь работают на уровне фонем (ADR-0012).
 
-Ограничение: ударения расставляет встроенный словарь espeak-ng. Пометки
-ударений из RUAccent модель не понимает, поэтому они убираются. Омографы
-(за́мок / замо́к) читаются одним способом.
+Замер 17.11.2026, 4 ядра: RTF 0.03 на голосе «Денис».
 """
 
 from __future__ import annotations
@@ -14,43 +11,42 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
-from pathlib import Path
+import unicodedata
 
 import numpy as np
 
-from .. import models, voice_match
+from .. import models, stress
 from ..config import settings
 from .base import BaseBackend, Voice
 
 log = logging.getLogger("mav_engine.piper")
 
-PAUSE_SEC = 0.18
-# Фраза для измерения тона встроенного голоса. Только звонкие согласные.
-CALIBRATION = "Мама мыла раму. Море волнуется раз, море волнуется два."
+_BLOCK = re.compile(r"(\[\[.*?\]\])")
+_PUNCT = ".,!?;:"
+_LEAD = re.compile(r"^[\s.,!?;:…—–-]*")
 
 
 class PiperRuBackend(BaseBackend):
     name = "piper-ru"
-    # Подстройка тона и окраски под запись, не нейросетевой клон.
-    supports_cloning = True
-    cloning_method = "voice-match"
 
     def __init__(self) -> None:
-        self._engines: dict[str, object] = {}
+        self._voices: dict[str, object] = {}
         self._lock = threading.Lock()
         self._import_error: str | None = None
 
     def ready(self) -> bool:
         try:
-            import sherpa_onnx  # noqa: F401
+            import onnxruntime  # noqa: F401
+            import piper  # noqa: F401
         except Exception as exc:  # noqa: BLE001
             self._import_error = str(exc)
             return False
         return True
 
     def install_hint(self) -> str:
-        hint = "Установите движок заново: не найден пакет sherpa-onnx."
+        hint = "Установите движок заново: не найден пакет piper-tts."
         return f"{hint} Ошибка: {self._import_error}" if self._import_error else hint
 
     def voices(self) -> list[Voice]:
@@ -59,95 +55,112 @@ class PiperRuBackend(BaseBackend):
             for spec in models.CATALOG.values()
         ]
 
+    def installed(self, voice: str) -> bool:
+        return voice in models.CATALOG and models.model_dir(voice) is not None
+
+    def sample_rate(self, voice: str) -> int:
+        if self.installed(voice):
+            return int(self._voice(voice).config.sample_rate)
+        return 22050
+
+    def preload(self, voice: str) -> None:
+        if self.installed(voice):
+            self._voice(voice)
+
     # --- модель ------------------------------------------------------------
 
-    def _engine(self, voice: str):
+    def _voice(self, voice: str):
         if voice not in models.CATALOG:
             raise ValueError(
                 f"Неизвестный голос «{voice}». Доступны: {', '.join(models.CATALOG)}"
             )
-        if voice in self._engines:
-            return self._engines[voice]
-        folder = models.model_dir(voice)
-        if folder is None:
-            raise models.ModelMissing(voice)
+        loaded = self._voices.get(voice)
+        if loaded is not None:
+            return loaded
+        with self._lock:
+            if voice in self._voices:
+                return self._voices[voice]
+            folder = models.model_dir(voice)
+            if folder is None:
+                raise models.ModelMissing(voice)
 
-        import sherpa_onnx
+            import onnxruntime
+            from piper import PiperVoice
+            from piper.config import PiperConfig
 
-        spec = models.CATALOG[voice]
-        config = sherpa_onnx.OfflineTtsConfig(
-            model=sherpa_onnx.OfflineTtsModelConfig(
-                vits=sherpa_onnx.OfflineTtsVitsModelConfig(
-                    model=str(folder / spec.onnx),
-                    tokens=str(folder / "tokens.txt"),
-                    data_dir=str(folder / "espeak-ng-data"),
-                ),
-                num_threads=min(4, os.cpu_count() or 2),
-                provider="cpu",
-            ),
-        )
-        log.info("Загрузка модели голоса %s", voice)
-        self._engines[voice] = sherpa_onnx.OfflineTts(config)
-        return self._engines[voice]
+            spec = models.CATALOG[voice]
+            config = json.loads((folder / f"{spec.onnx}.json").read_text(encoding="utf-8"))
+            options = onnxruntime.SessionOptions()
+            # Потоки делятся между параллельными синтезами: без этого
+            # несколько сессий дерутся за одни ядра.
+            options.intra_op_num_threads = max(1, (os.cpu_count() or 2) // settings.workers)
+            session = onnxruntime.InferenceSession(
+                str(folder / spec.onnx), sess_options=options, providers=["CPUExecutionProvider"]
+            )
+            log.info("Загружен голос %s", voice)
+            self._voices[voice] = PiperVoice(session=session, config=PiperConfig.from_dict(config))
+            return self._voices[voice]
 
-    def _speak(self, voice: str, text: str, speed: float) -> tuple[np.ndarray, int]:
-        engine = self._engine(voice)
-        # Модель читает знак «+» как слово «плюс».
-        result = engine.generate(text.replace("+", ""), sid=0, speed=speed)
-        return np.asarray(result.samples, dtype=np.float32), int(result.sample_rate)
+    def _phonemes(self, piper_voice, text: str) -> list[str]:
+        """Фонемы фрагмента одной строкой.
 
-    def _base_f0(self, voice: str) -> float:
-        """Основной тон встроенного голоса. Измеряется один раз, хранится на диске."""
-        cache = settings.model_dir / "voice-f0.json"
-        try:
-            known = json.loads(cache.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            known = {}
-        if voice not in known:
-            audio, rate = self._speak(voice, CALIBRATION, 1.0)
-            known[voice] = voice_match.median_f0(audio, rate)
-            try:
-                cache.write_text(json.dumps(known), encoding="utf-8")
-            except OSError:
-                pass
-        return float(known[voice])
+        Слова с пометкой ударения заменяются фонемами с переставленным
+        ударением, блоки `[[…]]` вставляются как есть, остальное фонемизирует
+        espeak-ng. Склейка своя: piper теряет границу слова после блока.
+        """
+        for word in stress.stressed_words(text):
+            sentences = piper_voice.phonemize(stress.strip(word))
+            phonemes = [p for p in (sentences[0] if sentences else []) if p.strip()]
+            text = text.replace(word, f"[[{''.join(stress.shift_stress(phonemes, word))}]]", 1)
+        text = stress.strip(text)
+
+        known = piper_voice.config.phoneme_id_map
+        out: list[str] = []
+
+        def space() -> None:
+            if out and out[-1] != " ":
+                out.append(" ")
+
+        for part in _BLOCK.split(text):
+            if not part:
+                continue
+            if part.startswith("[["):
+                space()
+                out.extend(unicodedata.normalize("NFD", part[2:-2].strip()))
+                continue
+            lead = _LEAD.match(part).group(0)
+            out.extend(ch for ch in lead if ch in _PUNCT and ch in known)
+            body = part[len(lead):]
+            if body.strip():
+                for sentence in piper_voice.phonemize(body):
+                    space()
+                    out.extend(sentence)
+            elif lead:
+                space()
+        while out and out[0] == " ":
+            out.pop(0)
+        while out and out[-1] == " ":
+            out.pop()
+        return out
+
+    def phonemize(self, text, voice):
+        return ["".join(self._phonemes(self._voice(voice), text))]
 
     # --- синтез ------------------------------------------------------------
 
-    def synth(
-        self,
-        segments: list[str],
-        voice: str,
-        speed: float = 1.0,
-        reference: Path | None = None,
-    ) -> tuple[np.ndarray, int]:
-        with self._lock:
-            ratio, bands = 1.0, None
-            if reference is not None:
-                # Основа — любой скачанный голос, включая женский: так запись
-                # женского голоса не упирается в предел сдвига тона.
-                installed = [v for v in models.CATALOG if models.model_dir(v)]
-                if not installed:
-                    raise models.ModelMissing(models.DEFAULT_VOICE)
-                target = voice_match.analyze(reference)
-                bases = {v: self._base_f0(v) for v in installed}
-                voice = voice_match.pick_base(target["f0"], bases)
-                ratio = voice_match.pitch_ratio(target["f0"], bases[voice])
-                bands = target["bands"]
+    def speak(self, text, voice, speed=1.0, expressiveness=None, rhythm=None):
+        from piper import SynthesisConfig
 
-            chunks: list[np.ndarray] = []
-            rate = 22050
-            for segment in segments:
-                # Пересчёт по частоте сожмёт речь в ratio раз: синтезируем длиннее.
-                audio, rate = self._speak(voice, segment, speed / ratio)
-                if not len(audio):
-                    continue
-                chunks.append(voice_match.resample(audio, ratio))
-                chunks.append(np.zeros(int(rate * PAUSE_SEC), dtype=np.float32))
-
-            if not chunks:
-                return np.zeros(0, dtype=np.float32), rate
-            audio = np.concatenate(chunks).astype(np.float32)
-            if bands is not None:
-                audio = voice_match.equalize(audio, rate, bands)
-            return audio, rate
+        piper_voice = self._voice(voice)
+        rate = piper_voice.config.sample_rate
+        config = SynthesisConfig(
+            length_scale=1.0 / max(speed, 0.1),
+            noise_scale=expressiveness,
+            noise_w_scale=rhythm,
+        )
+        phonemes = self._phonemes(piper_voice, text)
+        if not [p for p in phonemes if p.strip() and p not in _PUNCT]:
+            return np.zeros(0, dtype=np.float32), rate
+        ids = piper_voice.phonemes_to_ids(phonemes)
+        audio = np.asarray(piper_voice.phoneme_ids_to_audio(ids, config), dtype=np.float32)
+        return audio.reshape(-1), rate

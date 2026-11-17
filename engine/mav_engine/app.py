@@ -1,377 +1,360 @@
 """HTTP-сервер движка.
 
-Движок отдаёт и API, и интерфейс (ADR-0006): один адрес работает в окне
-Electron, в браузере на компьютере и на телефоне в той же сети.
+Движок отдаёт интерфейс, внутренний API интерфейса и публичный API `/v1`
+с одного адреса (ADR-0006, ADR-0013).
 """
 
 from __future__ import annotations
 
-import base64
-import binascii
+import json
 import logging
-import secrets
-import shutil
-import subprocess
+import re
+import sys
 import threading
 import time
 import uuid
-from urllib.parse import unquote
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import __version__, models, store
-from .backends import available_backends, get_backend, get_cloning_backend
-from .backends.base import CLONED_MARK, SYNTHETIC_MARK
+from . import __version__, api_v1, audio, auth, config, metrics, store
+from .backends import available_backends
 from .config import settings
-from .text.pipeline import prepare
+from .synthesis import synthesizer
+from .text import accent as accent_mod
 
 log = logging.getLogger("mav_engine")
+access = logging.getLogger("mav_engine.access")
 
-app = FastAPI(title="MAV engine", version=__version__)
+@asynccontextmanager
+async def lifespan(_app):
+    startup()
+    yield
+    shutdown()
 
-MP3_TIMEOUT_SEC = 120
 
-_synth_lock = threading.Lock()
+app = FastAPI(
+    lifespan=lifespan,
+    title="MAV — русский синтез речи",
+    version=__version__,
+    description="Локальный сервис TTS. Публичный API — /v1. Руководство — docs/API.md.",
+)
+
+admin = auth.require("admin")
+_REQUEST_ID = re.compile(r"^[\w.-]{1,64}$")
+_started = time.time()
+_warm = threading.Event()
 
 
-def _synth(impl, segments, req, reference):
-    return impl.synth(
-        segments=segments, voice=req.voice, speed=req.speed, reference=reference
+# --- журнал и метрики запросов ---------------------------------------------
+
+
+class _JsonFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        data = {
+            "ts": datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds"),
+            "level": record.levelname.lower(),
+            "logger": record.name,
+            "msg": record.getMessage(),
+        }
+        data.update(getattr(record, "fields", {}))
+        if record.exc_info:
+            data["error"] = self.formatException(record.exc_info)
+        return json.dumps(data, ensure_ascii=False)
+
+
+def setup_logging() -> None:
+    handler = logging.StreamHandler(sys.stderr)
+    if settings.log_format == "json":
+        handler.setFormatter(_JsonFormatter())
+    root = logging.getLogger("mav_engine")
+    root.handlers[:] = [handler]
+    root.setLevel(logging.INFO)
+    root.propagate = False
+
+
+def _route(request: Request) -> str:
+    """Шаблон маршрута для метрик: без id в пути."""
+    route = request.scope.get("route")
+    return getattr(route, "path", "static") if route else "other"
+
+
+@app.middleware("http")
+async def observe(request: Request, call_next):
+    given = request.headers.get("x-request-id", "")
+    request_id = given if _REQUEST_ID.match(given) else uuid.uuid4().hex[:16]
+    request.state.request_id = request_id
+    started = time.perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        response.headers["X-Request-ID"] = request_id
+        return response
+    finally:
+        elapsed = time.perf_counter() - started
+        route = _route(request)
+        if route != "static":
+            metrics.inc("mav_requests_total", route=route, method=request.method, status=status)
+            metrics.observe("mav_request_seconds", elapsed, route=route)
+            principal = getattr(request.state, "principal", None)
+            # В журнал не попадает строка запроса: в ней бывает ключ.
+            access.info(
+                "request",
+                extra={"fields": {
+                    "request_id": request_id,
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status": status,
+                    "ms": round(elapsed * 1000, 1),
+                    "client": principal.name if principal else "",
+                }},
+            )
+
+
+@app.exception_handler(HTTPException)
+async def http_error(request: Request, exc: HTTPException):
+    """Ошибки в формате OpenAI плюс detail для старых клиентов."""
+    detail = exc.detail
+    message = detail.get("message") if isinstance(detail, dict) else str(detail)
+    code = detail.get("code", "") if isinstance(detail, dict) else ""
+    body = {
+        "detail": detail,
+        "error": {
+            "message": message,
+            "type": "invalid_request_error" if exc.status_code < 500 else "server_error",
+            "code": code or None,
+            "request_id": getattr(request.state, "request_id", None),
+        },
+    }
+    return JSONResponse(body, status_code=exc.status_code, headers=exc.headers)
+
+
+if settings.cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(settings.cors_origins),
+        allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
+        allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Request-ID"],
+        expose_headers=["X-Request-ID", "X-MAV-Duration", "X-MAV-Voice", "X-MAV-Cache"],
     )
 
 
-def require_token(request: Request) -> None:
-    """Проверка токена. Выключена, если MAV_TOKEN пуст (только loopback)."""
-    expected = settings.token
-    if not expected:
-        return
-    header = request.headers.get("authorization", "")
-    # Клиент кодирует ключ процентами: заголовки HTTP не несут кириллицу.
-    given = unquote(header[7:]) if header.lower().startswith("bearer ") else ""
-    # Тег <audio> и ссылка «Скачать» не умеют отправлять заголовки.
-    given = given or request.query_params.get("key", "")
-    if not secrets.compare_digest(given.encode(), expected.encode()):
-        raise HTTPException(status_code=401, detail="Нужен ключ доступа MAV.")
-
-
-api = APIRouter(dependencies=[Depends(require_token)])
-
-
-class TtsRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=20000)
-    voice: str = "sveta"
-    speed: float = Field(default=1.0, ge=0.5, le=2.0)
-    backend: str | None = None
-
-
-class TtsResponse(BaseModel):
-    id: str
-    path: str
-    url: str
-    duration_sec: float
-    sample_rate: int
-    backend: str
-    voice: str
-    voice_name: str
-    cloned: bool
-    segments: int
-    accent_applied: bool
-    elapsed_sec: float
-    created_at: str
-
-
-class CloneRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=60)
-    consent_by: str = Field(default="", max_length=120)
-    consent_confirmed: bool = False
-    # Запись голоса в base64: WAV, FLAC или OGG.
-    audio_base64: str = Field(min_length=1)
-
-
-def _backend_or_400(name: str | None):
-    try:
-        return get_backend(name or settings.default_backend)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-def _mp3_available() -> bool:
-    return shutil.which("ffmpeg") is not None
+# --- состояние -------------------------------------------------------------
 
 
 @app.get("/health")
 def health() -> dict:
-    """Состояние движка. Открыт без токена: по нему клиент узнаёт, нужен ли ключ."""
-    backend = get_backend(settings.default_backend)
-    cloning = get_cloning_backend(backend)
+    """Живость. Открыт без ключа: по нему клиент узнаёт, нужен ли ключ."""
+    backend = synthesizer.backend
     return {
         "status": "ok",
         "version": __version__,
         "backend": backend.name,
         "backend_ready": backend.ready(),
         "backends": available_backends(),
-        "accent_available": _accent_available(),
-        "cloning_available": cloning is not None,
-        "cloning_backend": cloning.name if cloning else None,
-        "cloning_method": cloning.cloning_method if cloning else None,
-        "mp3_available": _mp3_available(),
-        "auth_required": bool(settings.token),
-        "output_dir": str(settings.output_dir),
+        "default_voice": synthesizer.default_voice(),
+        "accent_available": accent_mod.available(),
+        "cloning_available": backend.supports_cloning,
+        "cloning_method": backend.cloning_method if backend.supports_cloning else None,
+        "formats": audio.available_formats(),
+        "mp3_available": True,
+        "auth_required": bool(config.settings.token),
+        "workers": settings.workers,
+        "uptime_sec": round(time.time() - _started),
     }
 
 
-@api.get("/voices")
-def voices(backend: str | None = None) -> dict:
-    impl = _backend_or_400(backend)
-    builtin = [
-        {"id": v.id, "name": v.name, "gender": v.gender,
-         "description": v.description, "custom": False,
-         # Голосам piper-ru нужна скачанная модель, остальным — нет.
-         "installed": impl.name != "piper-ru" or models.model_dir(v.id) is not None,
-         "size_mb": models.CATALOG[v.id].size_mb if impl.name == "piper-ru" else 0,
-         "license": models.CATALOG[v.id].license if impl.name == "piper-ru" else "",
-         "commercial": models.CATALOG[v.id].commercial if impl.name == "piper-ru" else True}
-        for v in impl.voices()
-    ]
-    custom = [
-        {"id": f"{store.CUSTOM_PREFIX}{p['id']}", "name": p["name"], "gender": "",
-         "description": "Подстройка под запись", "custom": True,
-         "installed": True, "size_mb": 0, "license": "", "commercial": True}
-        for p in store.profile_list()
-    ]
-    return {"backend": impl.name, "voices": builtin + custom}
+@app.get("/ready")
+def ready():
+    """Готовность: модель голоса по умолчанию есть и загружена."""
+    backend = synthesizer.backend
+    voice = synthesizer.default_voice()
+    problems = []
+    if not backend.ready():
+        problems.append(backend.install_hint())
+    elif not backend.installed(voice):
+        problems.append(f"Голос «{voice}» не скачан.")
+    elif settings.preload and not _warm.is_set():
+        problems.append("Модель загружается.")
+    if problems:
+        return JSONResponse({"status": "not_ready", "problems": problems}, status_code=503)
+    return {"status": "ready", "voice": voice}
 
 
-@api.post("/tts", response_model=TtsResponse)
-def tts(req: TtsRequest) -> TtsResponse:
-    started = time.perf_counter()
-    impl = _backend_or_400(req.backend)
+@app.get("/metrics", response_class=PlainTextResponse)
+def prometheus(request: Request) -> str:
+    if not settings.metrics_public:
+        admin(request)
+    return metrics.render()
 
-    reference = None
-    profile = None
-    if req.voice.startswith(store.CUSTOM_PREFIX):
-        profile_id = req.voice[len(store.CUSTOM_PREFIX):]
+
+@app.get("/info")
+def info() -> dict:
+    return {"name": "MAV", "version": __version__, "docs": "/docs", "api": "/v1"}
+
+
+def startup() -> None:
+    setup_logging()
+
+    def warm() -> None:
         try:
-            profile, reference = store.profile_get(profile_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Голос не найден.") from exc
-        except store.ConsentError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        cloning = get_cloning_backend(impl)
-        if cloning is None:
-            raise HTTPException(
-                status_code=501,
-                detail=(
-                    "Озвучка своим голосом на этом движке недоступна. "
-                    "Профиль голоса сохранён."
-                ),
-            )
-        impl = cloning
+            backend = synthesizer.backend
+            voice = synthesizer.default_voice()
+            if backend.installed(voice):
+                backend.preload(voice)
+                synthesizer.base_f0(voice)
+        except Exception:  # noqa: BLE001 — прогрев не должен ронять сервис
+            log.exception("Прогрев не удался")
+        finally:
+            _warm.set()
 
-    if not impl.ready():
-        raise HTTPException(
-            status_code=503,
-            detail=f"Бэкенд «{impl.name}» не готов. {impl.install_hint()}",
-        )
+    if settings.preload:
+        threading.Thread(target=warm, daemon=True).start()
+    else:
+        _warm.set()
+    if settings.retention_days:
+        threading.Thread(target=_retention_loop, daemon=True).start()
 
-    prepared = prepare(req.text)
-    if not prepared.segments:
-        raise HTTPException(status_code=400, detail="После нормализации текст пуст")
 
-    try:
-        # Один синтез за раз: два запроса не делят процессор и память.
-        with _synth_lock:
-            audio, sample_rate = _synth(impl, prepared.segments, req, reference)
-    except models.ModelMissing as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "model_missing", "voice": exc.voice, "message": str(exc)},
-        ) from exc
-    except NotImplementedError as exc:
-        raise HTTPException(status_code=501, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001 — движок не должен ронять сервер
-        log.exception("Синтез не удался")
-        raise HTTPException(status_code=500, detail=f"Синтез не удался: {exc}") from exc
-    if not len(audio):
-        raise HTTPException(status_code=400, detail="В тексте нечего озвучивать.")
+def _retention_loop() -> None:
+    while True:
+        try:
+            removed = store.prune_older_than(settings.retention_days)
+            if removed:
+                log.info("Удалено старых озвучек: %s", removed)
+        except Exception:  # noqa: BLE001
+            log.exception("Очистка не удалась")
+        time.sleep(3600)
 
+
+def shutdown() -> None:
+    auth.flush_usage(force=True)
+
+
+# --- внутренний API интерфейса ---------------------------------------------
+
+
+class TtsRequest(BaseModel):
+    text: str = Field(min_length=1)
+    voice: str = "default"
+    speed: float = Field(default=1.0, ge=0.5, le=2.0, description="Множитель темпа голоса")
+    backend: str | None = None
+
+
+def _ui_render(req: TtsRequest):
+    overrides = None
+    if req.speed != 1.0:
+        base = api_v1._run(lambda: synthesizer.resolve(req.voice)).settings.speed
+        overrides = {"speed": max(0.5, min(2.0, base * req.speed))}
+    return api_v1._run(lambda: synthesizer.render(req.text, req.voice, overrides))
+
+
+@app.post("/tts")
+def tts(req: TtsRequest, principal: auth.Principal = Depends(admin)) -> dict:
+    """Озвучка из интерфейса: результат попадает в историю."""
+    auth.check_chars(principal, req.text)
+    if req.backend and req.backend != synthesizer.backend.name:
+        if req.backend not in available_backends():
+            raise HTTPException(status_code=400, detail=f"Неизвестный бэкенд «{req.backend}».")
+    result = _ui_render(req)
     job_id = uuid.uuid4().hex[:12]
     out_path = settings.output_dir / f"{job_id}.wav"
-    impl.write_wav(
-        out_path, audio, sample_rate,
-        comment=CLONED_MARK if profile else SYNTHETIC_MARK,
-    )
-
-    duration = len(audio) / float(sample_rate) if sample_rate else 0.0
-    voice_name = profile["name"] if profile else next(
-        (v.name for v in impl.voices() if v.id == req.voice), req.voice
-    )
-    result = TtsResponse(
-        id=job_id,
-        path=str(out_path),
-        url=f"/audio/{job_id}",
-        duration_sec=round(duration, 3),
-        sample_rate=sample_rate,
-        backend=impl.name,
-        voice=req.voice,
-        voice_name=voice_name,
-        cloned=profile is not None,
-        segments=len(prepared.segments),
-        accent_applied=prepared.accent_applied,
-        elapsed_sec=round(time.perf_counter() - started, 3),
-        created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-    )
-
-    entry = result.model_dump(exclude={"path"})
-    entry["text"] = req.text
-    entry["speed"] = req.speed
+    out_path.write_bytes(audio.encode(
+        result.audio, result.rate, "wav",
+        comment=audio.CLONED_MARK if result.voice.cloned else audio.SYNTHETIC_MARK,
+    ))
+    voice = result.voice
+    entry = {
+        "id": job_id,
+        "url": f"/audio/{job_id}",
+        "duration_sec": round(result.duration_sec, 3),
+        "sample_rate": result.rate,
+        "backend": synthesizer.backend.name,
+        "voice": voice.voice_id,
+        "voice_name": voice.name,
+        "base_voice": voice.base,
+        "cloned": voice.cloned,
+        "license": voice.license,
+        "commercial": voice.commercial,
+        "segments": result.segments,
+        "accent_applied": result.accent_applied,
+        "elapsed_sec": round(result.elapsed_sec, 3),
+        "created_at": store.now(),
+        "text": req.text,
+        "speed": req.speed,
+    }
     store.history_add(entry)
-    if profile:
+    if voice.cloned:
         store.journal_add(
-            "clone_synthesis",
-            voice_id=profile["id"],
-            name=profile["name"],
-            audio_id=job_id,
-            text_chars=len(req.text),
+            "clone_synthesis", voice_id=voice.extra.get("profile_id", ""), name=voice.name,
+            audio_id=job_id, text_chars=len(req.text),
         )
-    return result
+    return {**entry, "path": str(out_path)}
 
 
-@api.post("/prepare")
-def prepare_only(req: TtsRequest) -> dict:
-    """Показать, что движок сделал с текстом. Нужно для отладки ударений."""
+@app.post("/prepare")
+def prepare_only(req: TtsRequest, _: auth.Principal = Depends(admin)) -> dict:
+    """Что движок сделал с текстом: фразы и фонемы."""
+    from . import stress
+    from .text.pipeline import prepare
+
     prepared = prepare(req.text)
+    try:
+        phonemes = synthesizer.phonemes(req.text, req.voice)
+    except Exception:  # noqa: BLE001 — фонемы для показа необязательны
+        phonemes = []
     return {
-        "normalized": prepared.normalized,
-        "accented": prepared.accented,
-        "segments": prepared.segments,
+        "normalized": stress.to_plus(prepared.normalized),
+        "accented": stress.to_plus(prepared.accented),
+        "segments": [stress.to_plus(s) for s in prepared.segments],
+        "phonemes": phonemes,
         "accent_applied": prepared.accent_applied,
     }
 
 
-@api.get("/audio/{item_id}")
-def audio(item_id: str, format: str = "wav", download: bool = False):
+@app.get("/audio/{item_id}")
+def audio_file(item_id: str, format: str = "wav", download: bool = False, _=Depends(admin)):
     path = store.audio_path(item_id)
     if path is None:
         raise HTTPException(status_code=404, detail="Запись не найдена.")
+    if format not in audio.FORMATS or format == "pcm":
+        raise HTTPException(status_code=400, detail="Формат: wav, mp3, flac, opus, aac.")
+    name = f"mav-{item_id}.{audio.FORMATS[format][0]}"
+    if format != "wav":
+        cached = path.with_suffix(f".{audio.FORMATS[format][0]}")
+        if not cached.is_file():
+            import soundfile as sf
 
-    media = "audio/wav"
-    if format == "mp3":
-        path = _to_mp3(path)
-        media = "audio/mpeg"
-    elif format != "wav":
-        raise HTTPException(status_code=400, detail="Формат: wav или mp3.")
-
-    name = f"mav-{item_id}.{format}"
-    return FileResponse(path, media_type=media, filename=name if download else None)
-
-
-def _to_mp3(wav_path):
-    """Перекодировать через ffmpeg. Результат кэшируется рядом с WAV."""
-    mp3_path = wav_path.with_suffix(".mp3")
-    if mp3_path.is_file():
-        return mp3_path
-    if not _mp3_available():
-        raise HTTPException(status_code=501, detail="MP3 недоступен: нет ffmpeg.")
-    try:
-        subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav_path),
-             "-codec:a", "libmp3lame", "-qscale:a", "3",
-             "-metadata", "comment=Synthetic speech. Generated by MAV.",
-             str(mp3_path)],
-            check=True, timeout=MP3_TIMEOUT_SEC, capture_output=True,
-        )
-    except (subprocess.SubprocessError, OSError) as exc:
-        mp3_path.unlink(missing_ok=True)
-        raise HTTPException(status_code=500, detail="ffmpeg не смог сделать MP3.") from exc
-    return mp3_path
+            sound, rate = sf.read(str(path), dtype="float32")
+            cached.write_bytes(api_v1._run(lambda: audio.encode(sound, rate, format)))
+        path = cached
+    return FileResponse(path, media_type=audio.FORMATS[format][1], filename=name if download else None)
 
 
-@api.get("/models")
-def models_status() -> dict:
-    """Состояние моделей голосов: установлена, качается, ошибка."""
-    return {"models": models.status()}
-
-
-@api.post("/models/{voice}/download")
-def models_download(voice: str) -> dict:
-    try:
-        models.start_download(voice)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Голос не найден.") from exc
-    return {"models": models.status()}
-
-
-@api.get("/history")
-def history() -> dict:
+@app.get("/history")
+def history(_=Depends(admin)) -> dict:
     return {"items": store.history_list()}
 
 
-@api.delete("/history/{item_id}")
-def history_delete(item_id: str) -> dict:
+@app.delete("/history/{item_id}")
+def history_delete(item_id: str, _=Depends(admin)) -> dict:
     if not store.history_delete(item_id):
         raise HTTPException(status_code=404, detail="Запись не найдена.")
     return {"ok": True}
 
 
-@api.get("/voices/custom")
-def custom_voices() -> dict:
-    return {"voices": store.profile_list()}
-
-
-@api.post("/voices/custom")
-def custom_voice_create(req: CloneRequest) -> dict:
-    """Создать профиль голоса. Согласие проверяет движок, а не интерфейс."""
-    try:
-        raw = base64.b64decode(req.audio_base64, validate=True)
-    except (binascii.Error, ValueError) as exc:
-        raise HTTPException(status_code=400, detail="Аудио повреждено.") from exc
-    try:
-        profile = store.profile_create(
-            name=req.name,
-            consent_by=req.consent_by,
-            consent_confirmed=req.consent_confirmed,
-            audio=raw,
-        )
-    except store.ConsentError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return profile
-
-
-@api.delete("/voices/custom/{profile_id}")
-def custom_voice_delete(profile_id: str) -> dict:
-    if not store.profile_delete(profile_id):
-        raise HTTPException(status_code=404, detail="Голос не найден.")
-    return {"ok": True}
-
-
-@api.get("/journal")
-def journal() -> dict:
+@app.get("/journal")
+def journal(_=Depends(admin)) -> dict:
     return {"items": store.journal_list()}
 
 
-def _accent_available() -> bool:
-    try:
-        import ruaccent  # noqa: F401
-    except Exception:  # noqa: BLE001
-        return False
-    return True
-
-
-@app.get("/info")
-def info() -> dict:
-    return {"name": "MAV engine", "version": __version__, "docs": "/docs"}
-
-
-app.include_router(api)
+app.include_router(api_v1.router)
 
 # Интерфейс монтируется последним: маршруты API имеют приоритет.
 if settings.web_dir is not None:

@@ -1,13 +1,23 @@
-"""Конвейер подготовки текста: нормализация → ударения → сегменты."""
+"""Конвейер подготовки текста.
+
+словарь → ударения из текста → нормализация → ё → RUAccent (если есть) →
+фразы. Фонемы `[[…]]` прячутся на время нормализации: она не должна их
+трогать.
+"""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
+from .. import dictionary, stress
 from ..config import settings
 from . import accent as accent_mod
 from .normalize import normalize, restore_yo
 from .split import split
+
+_BLOCK = re.compile(r"\[\[.*?\]\]")
+_HIDE_BASE = 0xF000
 
 
 @dataclass
@@ -19,22 +29,45 @@ class Prepared:
     accent_applied: bool = False
 
 
-def prepare(text: str, use_accent: bool = True) -> Prepared:
-    """Полный проход подготовки текста к синтезу."""
-    normalized = normalize(text)
-    normalized = restore_yo(normalized)
+def _hide_blocks(text: str) -> tuple[str, list[str]]:
+    blocks: list[str] = []
 
-    accented = normalized
-    applied = False
+    def hide(match: re.Match[str]) -> str:
+        blocks.append(match.group(0))
+        return f" {chr(_HIDE_BASE + len(blocks) - 1)} "
+
+    return _BLOCK.sub(hide, text), blocks
+
+
+def _show_blocks(text: str, blocks: list[str]) -> str:
+    for index, block in enumerate(blocks):
+        text = text.replace(chr(_HIDE_BASE + index), block)
+    return re.sub(r" {2,}", " ", text).strip()
+
+
+def prepare(text: str, use_accent: bool = True, use_dictionary: bool = True) -> Prepared:
+    """Полный проход подготовки текста к синтезу.
+
+    Ударение в результате — U+0301 после гласной.
+    """
+    source = dictionary.apply(text) if use_dictionary else text
+    source = stress.to_acute(source)
+    hidden, blocks = _hide_blocks(source)
+
+    normalized = restore_yo(normalize(hidden))
+    accented, applied = normalized, False
     if use_accent:
         accented, applied = accent_mod.accent(normalized)
+        accented = stress.to_acute(accented)
 
-    segments = split(accented, limit=settings.max_segment_chars)
-
+    segments = [
+        _show_blocks(segment, blocks)
+        for segment in split(accented, limit=settings.max_segment_chars)
+    ]
     return Prepared(
         original=text,
-        normalized=normalized,
-        accented=accented,
-        segments=segments,
+        normalized=_show_blocks(normalized, blocks),
+        accented=_show_blocks(accented, blocks),
+        segments=[s for s in segments if s],
         accent_applied=applied,
     )

@@ -33,6 +33,14 @@ def _default_web_dir() -> Path | None:
     return None
 
 
+def _int(name: str, default: int, low: int, high: int) -> int:
+    try:
+        value = int(os.environ.get(name, default))
+    except ValueError:
+        value = default
+    return max(low, min(high, value))
+
+
 @dataclass(frozen=True)
 class Settings:
     port: int = field(default_factory=lambda: int(os.environ.get("MAV_PORT", "0")))
@@ -51,6 +59,25 @@ class Settings:
     history_limit: int = field(
         default_factory=lambda: int(os.environ.get("MAV_HISTORY_LIMIT", "200"))
     )
+    # Голос по умолчанию и для имён голосов OpenAI. Пусто — первый в каталоге.
+    default_voice: str = field(default_factory=lambda: os.environ.get("MAV_DEFAULT_VOICE", ""))
+    # Параллельный синтез и очередь (ADR-0013).
+    workers: int = field(default_factory=lambda: _int("MAV_WORKERS", 1, 1, 16))
+    queue_limit: int = field(default_factory=lambda: _int("MAV_QUEUE_LIMIT", 32, 0, 10000))
+    queue_timeout: float = field(default_factory=lambda: float(_int("MAV_QUEUE_TIMEOUT", 120, 1, 3600)))
+    max_chars: int = field(default_factory=lambda: _int("MAV_MAX_CHARS", 20000, 100, 200000))
+    cache_mb: int = field(default_factory=lambda: _int("MAV_CACHE_MB", 256, 0, 100000))
+    retention_days: int = field(default_factory=lambda: _int("MAV_RETENTION_DAYS", 0, 0, 3650))
+    preload: bool = field(default_factory=lambda: os.environ.get("MAV_PRELOAD", "1") != "0")
+    cors_origins: tuple[str, ...] = field(
+        default_factory=lambda: tuple(
+            o.strip() for o in os.environ.get("MAV_CORS_ORIGINS", "").split(",") if o.strip()
+        )
+    )
+    metrics_public: bool = field(
+        default_factory=lambda: os.environ.get("MAV_METRICS_PUBLIC", "0") == "1"
+    )
+    log_format: str = field(default_factory=lambda: os.environ.get("MAV_LOG_FORMAT", "json"))
 
     @property
     def output_dir(self) -> Path:
@@ -65,12 +92,17 @@ class Settings:
         return self.data_dir / "history.json"
 
     @property
+    def cache_dir(self) -> Path:
+        return self.data_dir / "cache"
+
+    @property
     def journal_path(self) -> Path:
         return self.data_dir / "clone-journal.jsonl"
 
     def __post_init__(self) -> None:
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.voices_dir.mkdir(parents=True, exist_ok=True)
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.model_dir.mkdir(parents=True, exist_ok=True)
 
 

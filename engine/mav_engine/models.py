@@ -1,6 +1,6 @@
 """Каталог и загрузка моделей голосов.
 
-Голоса Piper для русского языка, запуск через sherpa-onnx (ADR-0010).
+Голоса Piper для русского языка, запуск через piper-tts (ADR-0012).
 Архивы лежат в релизах GitHub проекта sherpa-onnx. Модель ищется сначала в
 папке, вложенной в сборку, потом в папке моделей пользователя.
 """
@@ -101,7 +101,7 @@ def model_dir(voice: str) -> Path | None:
     spec = CATALOG[voice]
     for base in _search_dirs():
         folder = base / spec.folder
-        if (folder / spec.onnx).is_file() and (folder / "tokens.txt").is_file():
+        if (folder / spec.onnx).is_file() and (folder / f"{spec.onnx}.json").is_file():
             return folder
     return None
 

@@ -9,7 +9,8 @@
 4. Эквалайзер приближает средний спектр к спектру записи.
 
 Результат похож по высоте и окраске, но манеру речи и тембр в точности не
-повторяет. См. ADR-0010.
+повторяет. См. ADR-0010. Те же функции дают высоту и тембр встроенным
+голосам (ADR-0012).
 """
 
 from __future__ import annotations
@@ -110,13 +111,27 @@ def resample(audio: np.ndarray, ratio: float) -> np.ndarray:
     return (np.fft.irfft(out, target) * (target / len(audio))).astype(np.float32)
 
 
-def equalize(audio: np.ndarray, rate: int, target_bands: list[float]) -> np.ndarray:
-    """Приблизить средний спектр к целевому. Усиление ограничено."""
-    if len(audio) < 4096:
+def equalize(
+    audio: np.ndarray,
+    rate: int,
+    target_bands: list[float] | None = None,
+    strength: float = 1.0,
+    tilt_db: float = 0.0,
+) -> np.ndarray:
+    """Эквалайзер по полосам.
+
+    target_bands — приблизить средний спектр к целевому с силой strength.
+    tilt_db — наклон: плюс делает голос ярче, минус — глуше.
+    """
+    if len(audio) < 4096 or (not target_bands and not tilt_db):
         return audio
-    gains = np.clip(
-        np.array(target_bands) - band_levels(audio, rate), -EQ_LIMIT_DB, EQ_LIMIT_DB
-    )
+    gains = np.zeros(len(BANDS) - 1)
+    if target_bands:
+        gains += np.clip(
+            np.array(target_bands) - band_levels(audio, rate), -EQ_LIMIT_DB, EQ_LIMIT_DB
+        ) * float(np.clip(strength, 0.0, 1.0))
+    if tilt_db:
+        gains += np.linspace(-tilt_db, tilt_db, len(gains))
     centers = np.sqrt(BANDS[:-1] * BANDS[1:])
     freqs = np.fft.rfftfreq(len(audio), 1.0 / rate)
     # Плавная кривая по логарифму частоты, за краями — крайние значения.

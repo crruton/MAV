@@ -1,27 +1,24 @@
-"""Заглушка синтеза: генерирует тон вместо речи.
+"""Заглушка синтеза: тон вместо речи.
 
-Нужна для двух вещей:
-1. Проверить сквозной путь текст → WAV → плеер без скачивания моделей.
-2. Тесты не зависят от наличия torch.
-
-Тон модулируется по длине сегмента, чтобы слышать, что сегментация работает.
+Нужна, чтобы проверять весь путь сервиса без моделей: тесты, CI, сборка.
+Высота тона: «Света» 220 Гц, «Дима» 140 Гц. Темп и длина фрагмента
+меняют длительность.
 """
 
 from __future__ import annotations
+
+import re
 
 import numpy as np
 
 from .base import BaseBackend, Voice
 
 SAMPLE_RATE = 24000
+_FREQ = {"sveta": 220.0, "dima": 140.0}
 
 
 class StubBackend(BaseBackend):
     name = "stub"
-    # Заглушка «клонирует» высоту тона референса. Нужна, чтобы проверять
-    # путь согласие → профиль → синтез → журнал без модели.
-    supports_cloning = True
-    cloning_method = "stub"
 
     def ready(self) -> bool:
         return True
@@ -35,49 +32,25 @@ class StubBackend(BaseBackend):
             Voice("dima", "Дима (заглушка)", "male", "Тон 140 Гц"),
         ]
 
-    def synth(
-        self,
-        segments: list[str],
-        voice: str,
-        speed: float = 1.0,
-        reference=None,
-    ) -> tuple[np.ndarray, int]:
-        if reference is not None:
-            base_freq = estimate_pitch(reference)
-        else:
-            base_freq = 220.0 if voice != "dima" else 140.0
-        chunks: list[np.ndarray] = []
+    def sample_rate(self, voice):
+        return SAMPLE_RATE
 
-        for index, segment in enumerate(segments):
-            # 0.06 с на символ — примерно темп речи.
-            duration = max(0.25, len(segment) * 0.06 / max(speed, 0.1))
-            samples = int(SAMPLE_RATE * duration)
-            t = np.arange(samples, dtype=np.float32) / SAMPLE_RATE
-
-            # Меняем частоту на каждом сегменте, чтобы слышать границы.
-            freq = base_freq * (1.0 + 0.08 * (index % 3))
-            wave = 0.18 * np.sin(2 * np.pi * freq * t)
-
-            # Плавные края, чтобы не было щелчков.
-            fade = min(int(SAMPLE_RATE * 0.02), samples // 4)
-            if fade > 0:
-                ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
-                wave[:fade] *= ramp
-                wave[-fade:] *= ramp[::-1]
-
-            chunks.append(wave)
-            # Пауза между сегментами.
-            chunks.append(np.zeros(int(SAMPLE_RATE * 0.12), dtype=np.float32))
-
-        if not chunks:
+    def speak(self, text, voice, speed=1.0, expressiveness=None, rhythm=None):
+        if voice not in _FREQ:
+            raise ValueError(f"Неизвестный голос «{voice}». Доступны: {', '.join(_FREQ)}")
+        letters = len(re.sub(r"\[\[.*?\]\]|[\ś]", "x", text))
+        if not letters:
             return np.zeros(0, dtype=np.float32), SAMPLE_RATE
+        # 0.06 с на символ — примерно темп речи.
+        duration = max(0.25, letters * 0.06 / max(speed, 0.1))
+        t = np.arange(int(SAMPLE_RATE * duration), dtype=np.float32) / SAMPLE_RATE
+        wave = 0.3 * np.sin(2 * np.pi * _FREQ[voice] * t)
+        fade = min(int(SAMPLE_RATE * 0.02), len(wave) // 4)
+        if fade:
+            ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+            wave[:fade] *= ramp
+            wave[-fade:] *= ramp[::-1]
+        return wave.astype(np.float32), SAMPLE_RATE
 
-        return np.concatenate(chunks).astype(np.float32), SAMPLE_RATE
-
-
-def estimate_pitch(path) -> float:
-    """Основной тон записи. Если тон не найден — 180 Гц."""
-    from ..voice_match import median_f0, read_mono
-
-    audio, rate = read_mono(path)
-    return median_f0(audio, rate) or 180.0
+    def phonemize(self, text, voice):
+        return [text]

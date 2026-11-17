@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mav-engine"
-version = "0.1.0"
+version = "0.2.0"
 description = "MAV engine — русский синтез речи на CPU"
 requires-python = ">=3.10,<3.13"
 license = { text = "MIT" }
@@ -14,18 +14,15 @@ dependencies = [
     "pydantic>=2.6",
     "numpy>=1.24",
     "soundfile>=0.12",
-    # Русский синтез без torch. Ветка 1.x: в 2.x нет встроенного фонемизатора.
-    "sherpa-onnx>=1.12,<2",
+    # Русский синтез без torch: фонемизатор espeak-ng и onnxruntime (ADR-0012).
+    "piper-tts>=1.3,<2",
+    # Загрузка файлов в API (multipart/form-data).
+    "python-multipart>=0.0.9",
 ]
 
 [project.optional-dependencies]
-# Запасной движок kokoro-ru. Не проверен, тянет torch.
-kokoro = [
-    "torch>=2.2",
-    "kokoro>=0.9.4",
-    "huggingface-hub>=0.23",
-]
-# Расстановка ударений. Без него синтез работает, но читает омографы неверно.
+# Автоматические ударения в омографах. Тяжёлый (~500 МБ), не проверен.
+# Без него ударения берутся из словаря и пометок в тексте.
 accent = [
     "ruaccent>=1.0",
 ]
