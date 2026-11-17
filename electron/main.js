@@ -8,7 +8,7 @@
  * 4. Корректно остановить движок при выходе.
  */
 
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, session, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -254,6 +254,28 @@ function titleBarOptions() {
   };
 }
 
+/** Адрес своего движка: только ему доступны микрофон и буфер обмена. */
+function isOwnEngine(url) {
+  return Boolean(engine.port && url && url.startsWith(`http://127.0.0.1:${engine.port}/`));
+}
+
+const ALLOWED_PERMISSIONS = new Set(['media', 'clipboard-sanitized-write']);
+
+/**
+ * Микрофон нужен для записи своего голоса (ADR-0014). Разрешение выдаётся
+ * только странице своего движка и только на звук.
+ */
+function setupPermissions() {
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const url = details?.requestingUrl || contents.getURL();
+    const audioOnly = permission !== 'media' || !(details?.mediaTypes ?? []).includes('video');
+    callback(ALLOWED_PERMISSIONS.has(permission) && audioOnly && isOwnEngine(url));
+  });
+  session.defaultSession.setPermissionCheckHandler((_contents, permission, origin) =>
+    ALLOWED_PERMISSIONS.has(permission) && isOwnEngine(`${origin}/`),
+  );
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -281,7 +303,11 @@ function createWindow() {
     const allowed = engine.port && url.startsWith(`http://127.0.0.1:${engine.port}/`);
     if (!allowed && !url.startsWith('file://')) event.preventDefault();
   });
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Ссылка «схема API» открывается в браузере, остальные окна запрещены.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isOwnEngine(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
 
   if (isDev) mainWindow.webContents.openDevTools({ mode: 'detach' });
 
@@ -298,6 +324,7 @@ app.whenReady().then(async () => {
   if (process.platform === 'win32') app.setAppUserModelId('ru.mav.studio');
 
   registerIpc();
+  setupPermissions();
   createWindow();
 
   // Движок стартует в фоне. Когда он готов, окно открывает его интерфейс.

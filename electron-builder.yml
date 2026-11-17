@@ -55,6 +55,9 @@ linux:
 mac:
   icon: assets/icon.png
   category: public.app-category.music
+  # Запись своего голоса с микрофона (ADR-0014).
+  extendInfo:
+    NSMicrophoneUsageDescription: MAV записывает ваш голос, чтобы создать свой голос для озвучки.
   target:
     - dmg
   artifactName: ${productName}-${version}-${arch}.${ext}

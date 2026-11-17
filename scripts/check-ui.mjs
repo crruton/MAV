@@ -12,9 +12,12 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
 
-const js =
-  fs.readFileSync(path.join(ROOT, 'renderer', 'app.js'), 'utf8') +
-  fs.readFileSync(path.join(ROOT, 'renderer', 'boot.js'), 'utf8');
+// Все модули интерфейса.
+const js = fs
+  .readdirSync(path.join(ROOT, 'renderer'))
+  .filter((name) => name.endsWith('.js'))
+  .map((name) => fs.readFileSync(path.join(ROOT, 'renderer', name), 'utf8'))
+  .join('\n');
 const html =
   fs.readFileSync(path.join(ROOT, 'renderer', 'index.html'), 'utf8') +
   fs.readFileSync(path.join(ROOT, 'renderer', 'boot.html'), 'utf8');

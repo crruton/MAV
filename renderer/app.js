@@ -1,166 +1,42 @@
 /**
- * Логика студии.
+ * Студия: лента озвучек, поле ввода, история, настройки.
  *
- * Интерфейс один для окна Electron, браузера и телефона: он говорит с движком
- * по HTTP с того же адреса, с которого загружен (ADR-0006). Мост window.mav
- * есть только в Electron и даёт то, чего нет у страницы: перезапуск движка.
+ * Общие помощники — core.js. Голоса — voices.js, словарь — dictionary.js,
+ * подключение приложений — connect.js. Мост window.mav есть только в
+ * Electron и даёт перезапуск движка.
  */
 
-const $ = (id) => document.getElementById(id);
+import {
+  $,
+  ApiError,
+  api,
+  audioUrl,
+  el,
+  formatDuration,
+  formatWhen,
+  hooks,
+  openModal,
+  plural,
+  readKeyFromAddress,
+  saveKey,
+  state,
+  storageGet,
+  storageSet,
+  toast,
+} from './core.js';
+import { showConnect } from './connect.js';
+import { showDictionary } from './dictionary.js';
+import { openEditor, showVoices } from './voices.js';
+
 const native = window.mav ?? null;
 
-const KEY_STORAGE = 'mav-key';
 const PREFS_STORAGE = 'mav-prefs';
 const TTS_TIMEOUT_MS = 300000;
 const MODEL_TIMEOUT_MS = 15 * 60 * 1000;
 // На телефоне нет Ctrl+Enter: подсказку о клавишах не показываем.
 const IDLE_HINT = window.matchMedia('(pointer: coarse)').matches ? '' : 'Ctrl+Enter — озвучить';
 
-const state = {
-  health: null,
-  voices: [],
-  history: [],
-  activeId: null,
-  busy: false,
-  key: '',
-};
-
-// --- Мелочи ----------------------------------------------------------------
-
-function el(tag, props = {}, children = []) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (key === 'class') node.className = value;
-    else if (key === 'text') node.textContent = value;
-    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
-    else if (value === true) node.setAttribute(key, '');
-    else if (value !== false && value != null) node.setAttribute(key, value);
-  }
-  for (const child of [].concat(children)) {
-    if (child != null) node.append(child);
-  }
-  return node;
-}
-
-function toast(message, kind = '') {
-  const node = el('div', { class: `toast ${kind}`.trim(), text: message });
-  $('toasts').append(node);
-  setTimeout(() => node.remove(), kind === 'err' ? 7000 : 3500);
-}
-
-function storageGet(name) {
-  try {
-    return localStorage.getItem(name) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function storageSet(name, value) {
-  try {
-    localStorage.setItem(name, value);
-  } catch {
-    /* приватный режим: настройка живёт до закрытия вкладки */
-  }
-}
-
-function formatDuration(seconds) {
-  if (!Number.isFinite(seconds)) return '—';
-  const total = Math.round(seconds);
-  const min = Math.floor(total / 60);
-  const sec = total % 60;
-  return min > 0 ? `${min}:${String(sec).padStart(2, '0')}` : `${sec} с`;
-}
-
-function formatWhen(iso) {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  const sameDay = date.toDateString() === new Date().toDateString();
-  return sameDay
-    ? date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
-    : date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
-}
-
-/** Русское склонение: 1 символ, 2 символа, 5 символов. */
-function plural(n, one, few, many) {
-  const mod100 = Math.abs(n) % 100;
-  if (mod100 >= 11 && mod100 <= 19) return many;
-  const mod10 = mod100 % 10;
-  if (mod10 === 1) return one;
-  if (mod10 >= 2 && mod10 <= 4) return few;
-  return many;
-}
-
-// --- HTTP ------------------------------------------------------------------
-
-class ApiError extends Error {
-  constructor(message, status, info = {}) {
-    super(message);
-    this.status = status;
-    this.code = info.code ?? '';
-    this.voice = info.voice ?? '';
-  }
-}
-
-async function api(path, { method = 'GET', body, timeoutMs = 15000 } = {}) {
-  const headers = {};
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (state.key) headers.Authorization = `Bearer ${encodeURIComponent(state.key)}`;
-
-  let response;
-  try {
-    response = await fetch(path, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (error) {
-    const timedOut = error.name === 'TimeoutError';
-    throw new ApiError(
-      timedOut
-        ? `Движок не ответил за ${Math.round(timeoutMs / 1000)} с.`
-        : 'Нет связи с движком.',
-      0,
-    );
-  }
-
-  const text = await response.text();
-  let data = {};
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    data = { detail: text.slice(0, 300) };
-  }
-  if (!response.ok) {
-    // Подробность — строка или объект { code, message, … }.
-    const info = data.detail && typeof data.detail === 'object' ? data.detail : {};
-    const detail = typeof data.detail === 'string' ? data.detail : info.message;
-    throw new ApiError(detail || `Ошибка ${response.status}`, response.status, info);
-  }
-  return data;
-}
-
-/** Адрес аудио. Тег <audio> не шлёт заголовки, поэтому ключ идёт в запросе. */
-function audioUrl(id, params = {}) {
-  const query = new URLSearchParams(params);
-  if (state.key) query.set('key', state.key);
-  const tail = query.toString();
-  return `/audio/${id}${tail ? `?${tail}` : ''}`;
-}
-
 // --- Ключ доступа ----------------------------------------------------------
-
-function readKeyFromAddress() {
-  const url = new URL(window.location.href);
-  const fromUrl = url.searchParams.get('key');
-  if (fromUrl) {
-    storageSet(KEY_STORAGE, fromUrl);
-    url.searchParams.delete('key');
-    window.history.replaceState(null, '', url);
-  }
-  state.key = fromUrl || storageGet(KEY_STORAGE);
-}
 
 function askKey() {
   const input = el('input', { type: 'password', autocomplete: 'off', id: 'key-input' });
@@ -178,8 +54,7 @@ function askKey() {
         label: 'Войти',
         primary: true,
         run: async (close) => {
-          state.key = input.value.trim();
-          storageSet(KEY_STORAGE, state.key);
+          saveKey(input.value.trim());
           close();
           await boot();
         },
@@ -209,15 +84,16 @@ async function refreshHealth() {
   }
 }
 
-async function loadVoices() {
+async function loadVoices(selectId = '') {
   const select = $('voice-select');
-  const previous = select.value;
-  const data = await api('/voices');
-  state.voices = data.voices ?? [];
+  const previous = selectId || select.value;
+  const data = await api('/v1/voices');
+  state.voices = data.data ?? [];
+  state.defaultVoice = data.default ?? '';
 
   const groups = [
-    ['Голоса', state.voices.filter((voice) => !voice.custom)],
-    ['Мои голоса', state.voices.filter((voice) => voice.custom)],
+    ['Голоса', state.voices.filter((voice) => voice.kind === 'builtin')],
+    ['Мои голоса', state.voices.filter((voice) => voice.kind !== 'builtin')],
   ];
   select.replaceChildren();
   for (const [label, voices] of groups) {
@@ -231,8 +107,9 @@ async function loadVoices() {
     select.append(group);
   }
 
-  const saved = previous || readPrefs().voice;
+  const saved = previous || readPrefs().voice || state.defaultVoice;
   if (saved && state.voices.some((voice) => voice.id === saved)) select.value = saved;
+  savePrefs();
 }
 
 function readPrefs() {
@@ -336,8 +213,9 @@ function assistantMessage(name, content, cloned = false, notice = '') {
 }
 
 /** Пометка для голосов, которые нельзя использовать в коммерческих целях. */
-function licenseNotice(voiceId) {
-  const voice = state.voices.find((entry) => entry.id === voiceId);
+function licenseNotice(item) {
+  if (item.commercial === false) return `лицензия: ${item.license}`;
+  const voice = state.voices.find((entry) => entry.id === item.voice);
   return voice && !voice.commercial ? `лицензия: ${voice.license}` : '';
 }
 
@@ -346,21 +224,17 @@ function showItem(item) {
   const wave = el('div', { class: 'waveform' });
   const player = el('audio', { controls: true, preload: 'metadata', src: audioUrl(item.id) });
 
-  const actions = el('div', { class: 'result-actions' }, [
+  const download = (format, label) =>
     el('a', {
       class: 'btn',
-      href: audioUrl(item.id, { download: '1' }),
-      download: `mav-${item.id}.wav`,
-      text: 'Скачать WAV',
-    }),
-    state.health?.mp3_available
-      ? el('a', {
-          class: 'btn',
-          href: audioUrl(item.id, { format: 'mp3', download: '1' }),
-          download: `mav-${item.id}.mp3`,
-          text: 'Скачать MP3',
-        })
-      : null,
+      href: audioUrl(item.id, { format, download: '1' }),
+      download: `mav-${item.id}.${format === 'opus' ? 'ogg' : format}`,
+      text: label,
+    });
+  const actions = el('div', { class: 'result-actions' }, [
+    download('mp3', 'Скачать MP3'),
+    download('wav', 'WAV'),
+    download('opus', 'OGG'),
     el('button', {
       class: 'btn ghost',
       text: 'Изменить текст',
@@ -368,6 +242,11 @@ function showItem(item) {
         setInput(item.text);
         $('input').focus();
       },
+    }),
+    el('button', {
+      class: 'btn ghost',
+      text: 'Настроить голос',
+      onclick: () => openEditor(item.voice, () => loadVoices()),
     }),
   ]);
 
@@ -391,7 +270,7 @@ function showItem(item) {
 
   $('messages').replaceChildren(
     userBubble(item.text),
-    assistantMessage(`MAV · ${item.voice_name}`, result, item.cloned, licenseNotice(item.voice)),
+    assistantMessage(`MAV · ${item.voice_name}`, result, item.cloned, licenseNotice(item)),
   );
   renderSessions();
   drawWaveform(wave, item.id);
@@ -540,10 +419,10 @@ async function synthesize() {
 /** Скачать модель голоса и показать ход загрузки в ленте. */
 async function downloadVoice(voiceId, status) {
   const megabytes = (bytes) => Math.round(bytes / 1048576);
-  let data = await api(`/models/${voiceId}/download`, { method: 'POST' });
+  let data = await api(`/v1/voice-models/${voiceId}/download`, { method: 'POST' });
   const deadline = Date.now() + MODEL_TIMEOUT_MS;
   for (;;) {
-    const model = data.models.find((entry) => entry.voice === voiceId);
+    const model = data.data.find((entry) => entry.voice === voiceId);
     if (!model) throw new ApiError('Голос не найден.', 404);
     if (model.state === 'installed') break;
     if (model.state === 'error') throw new ApiError(model.error, 0);
@@ -552,47 +431,12 @@ async function downloadVoice(voiceId, status) {
       : `Скачиваю голос «${model.name}»…`;
     if (Date.now() > deadline) throw new ApiError('Голос скачивается слишком долго. Проверьте интернет.', 0);
     await new Promise((resolve) => setTimeout(resolve, 700));
-    data = await api('/models');
+    data = await api('/v1/voice-models');
   }
   await loadVoices();
 }
 
-// --- Окна ------------------------------------------------------------------
-
-function openModal({ title, body, actions = [] }) {
-  const opener = document.activeElement;
-  const close = () => {
-    backdrop.remove();
-    document.removeEventListener('keydown', onKey);
-    opener?.focus?.();
-  };
-  const onKey = (event) => {
-    if (event.key === 'Escape') close();
-  };
-  const foot = actions.map((action) =>
-    el('button', {
-      class: `btn${action.primary ? ' primary' : ''}`,
-      text: action.label,
-      onclick: (event) => action.run(close, event.currentTarget),
-    }),
-  );
-  const modal = el('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, [
-    el('div', { class: 'modal-head' }, [
-      el('h2', { text: title }),
-      el('button', { class: 'x', text: '×', 'aria-label': 'Закрыть', onclick: close }),
-    ]),
-    el('div', { class: 'modal-body' }, body),
-    foot.length ? el('div', { class: 'modal-foot' }, foot) : null,
-  ]);
-  const backdrop = el('div', { class: 'modal-backdrop' }, modal);
-  backdrop.addEventListener('mousedown', (event) => {
-    if (event.target === backdrop) close();
-  });
-  document.addEventListener('keydown', onKey);
-  $('modal-root').append(backdrop);
-  modal.querySelector('.x').focus();
-  return close;
-}
+// --- Как прочитает -------------------------------------------------------
 
 async function showPrepared() {
   const text = $('input').value.trim();
@@ -601,7 +445,11 @@ async function showPrepared() {
     return;
   }
   try {
-    const data = await api('/prepare', { method: 'POST', body: { text }, timeoutMs: 30000 });
+    const data = await api('/prepare', {
+      method: 'POST',
+      body: { text, voice: $('voice-select').value },
+      timeoutMs: 30000,
+    });
     const box = el('div', { class: 'prepared' });
     // «+» перед гласной — знак ударения. Показываем ударную гласную цветом.
     const parts = (data.accented || data.normalized).split(/\+([аеёиоуыэюяАЕЁИОУЫЭЮЯ])/);
@@ -616,235 +464,24 @@ async function showPrepared() {
         el('p', {
           class: 'hint-text',
           text:
-            `${count} ${plural(count, 'фраза', 'фразы', 'фраз')}. ` +
-            (data.accent_applied
-              ? 'Ударные гласные выделены цветом.'
-              : 'Модуль ударений не установлен: омографы могут прозвучать неверно.'),
+            `${count} ${plural(count, 'фраза', 'фразы', 'фраз')}. Ударения из текста и словаря выделены цветом. ` +
+            'Поставить ударение: знак + перед гласной, например «зам+ок».',
         }),
+        data.phonemes?.length
+          ? el('details', { class: 'advanced' }, [
+              el('summary', { text: 'Фонемы (IPA), знак ˈ — ударение' }),
+              el('pre', { class: 'phonemes', text: data.phonemes.join('\n') }),
+            ])
+          : null,
       ],
+      actions: [{ label: 'Словарь', run: (close) => { close(); showDictionary(); } }],
     });
   } catch (error) {
     toast(`Подготовка не удалась. ${error.message}`, 'err');
   }
 }
 
-// --- Мои голоса ------------------------------------------------------------
-
-/** Привести запись к WAV 16 бит моно: движку не нужен ffmpeg для m4a и mp3. */
-async function fileToWavBase64(file) {
-  const raw = await file.arrayBuffer();
-  let bytes = new Uint8Array(raw);
-  try {
-    const Context = window.AudioContext || window.webkitAudioContext;
-    const context = new Context();
-    const decoded = await context.decodeAudioData(raw.slice(0));
-    context.close();
-    bytes = encodeWav(decoded);
-  } catch {
-    /* браузер не разобрал формат — отдаём как есть, движок проверит сам */
-  }
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-}
-
-function encodeWav(buffer) {
-  const length = buffer.length;
-  const mono = new Float32Array(length);
-  for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
-    const data = buffer.getChannelData(channel);
-    for (let i = 0; i < length; i += 1) mono[i] += data[i] / buffer.numberOfChannels;
-  }
-  const out = new DataView(new ArrayBuffer(44 + length * 2));
-  const write = (offset, text) => {
-    for (let i = 0; i < text.length; i += 1) out.setUint8(offset + i, text.charCodeAt(i));
-  };
-  write(0, 'RIFF');
-  out.setUint32(4, 36 + length * 2, true);
-  write(8, 'WAVEfmt ');
-  out.setUint32(16, 16, true);
-  out.setUint16(20, 1, true);
-  out.setUint16(22, 1, true);
-  out.setUint32(24, buffer.sampleRate, true);
-  out.setUint32(28, buffer.sampleRate * 2, true);
-  out.setUint16(32, 2, true);
-  out.setUint16(34, 16, true);
-  write(36, 'data');
-  out.setUint32(40, length * 2, true);
-  for (let i = 0; i < length; i += 1) {
-    const sample = Math.max(-1, Math.min(1, mono[i]));
-    out.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
-  }
-  return new Uint8Array(out.buffer);
-}
-
-async function showVoices() {
-  let profiles = [];
-  try {
-    profiles = (await api('/voices/custom')).voices ?? [];
-  } catch (error) {
-    toast(`Голоса недоступны. ${error.message}`, 'err');
-    return;
-  }
-
-  const list = el('div', { class: 'list' });
-  const renderList = () => {
-    list.replaceChildren();
-    if (profiles.length === 0) {
-      list.append(el('p', { class: 'hint-text', text: 'Своих голосов пока нет.' }));
-    }
-    for (const profile of profiles) {
-      list.append(
-        el('div', { class: 'list-item' }, [
-          el('div', {}, [
-            el('div', { class: 'title', text: profile.name }),
-            el('div', {
-              class: 'sub',
-              text: `Согласие: ${profile.consent.by} · запись ${formatDuration(profile.duration_sec)}`,
-            }),
-          ]),
-          el('button', {
-            class: 'btn danger',
-            text: 'Удалить',
-            onclick: async () => {
-              try {
-                await api(`/voices/custom/${profile.id}`, { method: 'DELETE' });
-                profiles = profiles.filter((entry) => entry.id !== profile.id);
-                renderList();
-                await loadVoices();
-              } catch (error) {
-                toast(`Не удалось удалить. ${error.message}`, 'err');
-              }
-            },
-          }),
-        ]),
-      );
-    }
-  };
-  renderList();
-
-  const name = el('input', { type: 'text', maxlength: '60', placeholder: 'Например: Мой голос' });
-  const file = el('input', { type: 'file', accept: 'audio/*' });
-  const consentBy = el('input', { type: 'text', maxlength: '120', placeholder: 'Фамилия и имя владельца голоса' });
-  const consent = el('input', { type: 'checkbox' });
-
-  const body = [
-    el('p', {
-      class: 'hint-text',
-      text:
-        state.health?.cloning_method === 'voice-match'
-          ? 'MAV подстраивает высоту и окраску встроенного голоса под вашу запись. Получается похоже, но это не точная копия голоса.'
-          : 'Озвучка голосом из вашей записи.',
-    }),
-    state.health?.cloning_available
-      ? null
-      : el('div', {
-          class: 'notice',
-          text: 'На этом компьютере озвучка своим голосом недоступна. Голос сохранится, но использовать его пока нельзя.',
-        }),
-    list,
-    el('h3', { text: 'Новый голос' }),
-    el('label', { class: 'field' }, [el('span', { text: 'Название' }), name]),
-    el('label', { class: 'field' }, [
-      el('span', { text: 'Запись голоса: от 3 до 90 секунд чистой речи без музыки' }),
-      file,
-    ]),
-    el('label', { class: 'field' }, [el('span', { text: 'Кто дал согласие' }), consentBy]),
-    el('label', { class: 'check' }, [
-      consent,
-      el('span', {
-        text: 'Владелец голоса разрешил использовать запись для озвучки. Согласие сохранится в журнале.',
-      }),
-    ]),
-  ];
-
-  openModal({
-    title: 'Мои голоса',
-    body,
-    actions: [
-      {
-        label: 'Создать голос',
-        primary: true,
-        run: async (close, button) => {
-          if (!name.value.trim()) return toast('Укажите название голоса.');
-          if (!file.files[0]) return toast('Выберите запись голоса.');
-          if (!consentBy.value.trim() || !consent.checked) {
-            return toast('Без согласия владельца голос создать нельзя.');
-          }
-          button.disabled = true;
-          button.textContent = 'Создаю…';
-          try {
-            const profile = await api('/voices/custom', {
-              method: 'POST',
-              timeoutMs: 60000,
-              body: {
-                name: name.value,
-                consent_by: consentBy.value,
-                consent_confirmed: consent.checked,
-                audio_base64: await fileToWavBase64(file.files[0]),
-              },
-            });
-            await loadVoices();
-            $('voice-select').value = `custom:${profile.id}`;
-            savePrefs();
-            close();
-            toast(`Голос «${profile.name}» создан.`);
-          } catch (error) {
-            toast(error.message, 'err');
-            button.disabled = false;
-            button.textContent = 'Создать голос';
-          }
-        },
-      },
-    ],
-  });
-}
-
-// --- Журнал и настройки ----------------------------------------------------
-
-const JOURNAL_LABELS = {
-  profile_created: 'Создан голос',
-  profile_deleted: 'Удалён голос',
-  clone_synthesis: 'Озвучка своим голосом',
-};
-
-async function showJournal() {
-  let items = [];
-  try {
-    items = (await api('/journal')).items ?? [];
-  } catch (error) {
-    toast(`Журнал недоступен. ${error.message}`, 'err');
-    return;
-  }
-  const list = el('div', { class: 'list' });
-  for (const item of items) {
-    const details = [
-      new Date(item.at).toLocaleString('ru-RU'),
-      item.consent_by ? `согласие: ${item.consent_by}` : '',
-      item.text_chars ? `${item.text_chars} ${plural(item.text_chars, 'символ', 'символа', 'символов')}` : '',
-    ].filter(Boolean);
-    list.append(
-      el('div', { class: 'list-item' }, [
-        el('div', {}, [
-          el('div', { class: 'title', text: `${JOURNAL_LABELS[item.event] ?? item.event}: ${item.name ?? ''}` }),
-          el('div', { class: 'sub', text: details.join(' · ') }),
-        ]),
-      ]),
-    );
-  }
-  openModal({
-    title: 'Журнал своих голосов',
-    body: [
-      el('p', {
-        class: 'hint-text',
-        text: 'Здесь записано каждое создание, удаление и использование своего голоса.',
-      }),
-      items.length ? list : el('p', { class: 'hint-text', text: 'Записей пока нет.' }),
-    ],
-  });
-}
+// --- Настройки -------------------------------------------------------------
 
 async function showSettings() {
   await refreshHealth();
@@ -855,13 +492,14 @@ async function showSettings() {
     ? [
         ['Версия', info?.version ?? health.version],
         ['Движок синтеза', `${health.backend}${health.backend_ready ? '' : ' (не готов)'}`],
-        ['Ударения', health.accent_available ? 'расставляются' : 'модуль не установлен'],
-        ['Свой голос', health.cloning_available ? (health.cloning_method === 'voice-match' ? 'подстройка высоты и окраски' : 'доступно') : 'недоступно'],
-        ['Экспорт MP3', yes(health.mp3_available)],
-        ['Голоса и лицензии', state.voices.filter((v) => !v.custom).map((v) => `${v.name} — ${v.license || 'встроенный'}`).join('; ')],
+        ['Голос по умолчанию', health.default_voice],
+        ['Ударения', 'из текста и словаря' + (health.accent_available ? ', автоматически в омографах' : '')],
+        ['Свой голос', 'подстройка высоты и окраски под запись'],
+        ['Форматы', health.formats.join(', ')],
+        ['Параллельных синтезов', String(health.workers)],
+        ['Голоса и лицензии', state.voices.filter((v) => v.kind === 'builtin').map((v) => `${v.name} — ${v.license || 'встроенный'}`).join('; ')],
         ['Защита ключом', yes(health.auth_required)],
         ['Адрес', window.location.origin],
-        ['Папка с аудио', health.output_dir],
       ]
     : [['Состояние', 'Движок не отвечает']];
 
@@ -873,7 +511,7 @@ async function showSettings() {
     body.push(
       el('p', {
         class: 'hint-text',
-        text: 'Чтобы открыть MAV на телефоне, запустите сервис командой «mav --lan» или через Docker Compose. Адрес и ключ появятся в окне запуска.',
+        text: 'Чтобы открыть MAV на телефоне, запустите сервис командой «mav --lan --https» или через Docker Compose. Адрес и ключ появятся в окне запуска. HTTPS нужен для записи с микрофона.',
       }),
     );
   }
@@ -946,7 +584,7 @@ function setupEvents() {
   $('voice-select').addEventListener('change', savePrefs);
   $('speed-select').addEventListener('change', savePrefs);
 
-  const panels = { voices: showVoices, journal: showJournal, settings: showSettings };
+  const panels = { voices: showVoices, dictionary: showDictionary, connect: showConnect, settings: showSettings };
   for (const button of document.querySelectorAll('[data-panel]')) {
     button.addEventListener('click', () => panels[button.dataset.panel]());
   }
@@ -973,6 +611,8 @@ async function boot() {
 }
 
 function init() {
+  hooks.voicesChanged = (selectId) => loadVoices(selectId);
+  hooks.currentVoice = () => $('voice-select').value;
   readKeyFromAddress();
   setupEvents();
   $('composer-hint').textContent = IDLE_HINT;

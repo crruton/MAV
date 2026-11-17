@@ -49,8 +49,10 @@ run('Интерфейс', process.execPath, [path.join(ROOT, 'scripts', 'check-u
 const jsFiles = [
   path.join(ROOT, 'electron', 'main.js'),
   path.join(ROOT, 'electron', 'preload.cjs'),
-  path.join(ROOT, 'renderer', 'app.js'),
-  path.join(ROOT, 'renderer', 'boot.js'),
+  ...fs
+    .readdirSync(path.join(ROOT, 'renderer'))
+    .filter((name) => name.endsWith('.js'))
+    .map((name) => path.join(ROOT, 'renderer', name)),
   path.join(ROOT, 'bin', 'mav.mjs'),
   path.join(ROOT, 'scripts', 'build-engine.mjs'),
   path.join(ROOT, 'scripts', 'test-engine.mjs'),
