@@ -45,6 +45,8 @@ jobs:
             dist/*.AppImage
             dist/*.tar.gz
           if-no-files-found: error
+          # Установщики крупные: без срока хранения кончается квота артефактов.
+          retention-days: 14
 
   npm-package:
     runs-on: ubuntu-latest
@@ -59,3 +61,5 @@ jobs:
           name: mav-npm
           path: mav-*.tgz
           if-no-files-found: error
+          # Установщики крупные: без срока хранения кончается квота артефактов.
+          retention-days: 14
