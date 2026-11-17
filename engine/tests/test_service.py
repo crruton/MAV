@@ -372,6 +372,27 @@ class TestKeys:
         assert _speech(client, headers={"Authorization": "Bearer wrong"}).status_code == 401
 
 
+    def test_limit_shared_between_instances(self, client, locked):
+        """Второй экземпляр — другой поток со своим соединением к той же базе."""
+        import threading
+
+        made = self._key(client, locked, rate_per_min=1)
+        principal = auth.Principal("key", made["name"], ("tts",), made["id"], 1, 0)
+        auth.check_rate(principal)
+        errors = []
+
+        def other_instance():
+            try:
+                auth.check_rate(principal)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(getattr(exc, "status_code", exc))
+
+        thread = threading.Thread(target=other_instance)
+        thread.start()
+        thread.join()
+        assert errors == [429]
+
+
 class TestQueue:
     def test_busy_when_queue_full(self, client, monkeypatch):
         from mav_engine import synthesis

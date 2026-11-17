@@ -8,6 +8,9 @@
 
 Ключ приложения показывается один раз. На диске — только SHA-256.
 Ключ передаётся заголовком `Authorization: Bearer`, `X-API-Key` или `?key=`.
+
+Лимиты и учёт использования — в SQLite `<данные>/usage.db`. Несколько
+экземпляров MAV на общем томе видят один лимит и общие счётчики (ADR-0013).
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
+import sqlite3
 import threading
 import time
 import uuid
@@ -28,12 +32,8 @@ from . import config, metrics, store
 
 SCOPES = ("tts", "voices", "admin")
 KEY_PREFIX = "mav_"
-USAGE_FLUSH_SEC = 10
-
 _lock = threading.Lock()
-_buckets: dict[str, tuple[float, float]] = {}
-_usage_pending: dict[str, dict] = {}
-_last_flush = 0.0
+_local = threading.local()
 
 
 class KeyCreate(BaseModel):
@@ -110,8 +110,15 @@ def public(item: dict) -> dict:
 
 
 def list_keys() -> list[dict]:
-    flush_usage(force=True)
-    return [public(k) for k in _read()]
+    usage = _usage_rows()
+    items = []
+    for item in _read():
+        row = usage.get(item["id"])
+        if row:
+            item["usage"] = {"requests": row[0], "chars": row[1], "audio_sec": round(row[2], 2)}
+            item["last_used_at"] = row[3]
+        items.append(public(item))
+    return items
 
 
 def create_key(data: KeyCreate) -> tuple[dict, str]:
@@ -155,8 +162,10 @@ def delete_key(key_id: str) -> bool:
         if len(kept) == len(items):
             return False
         _write(kept)
-        _buckets.pop(key_id, None)
-        return True
+    with _db() as db:
+        db.execute("DELETE FROM buckets WHERE key_id = ?", (key_id,))
+        db.execute("DELETE FROM usage WHERE key_id = ?", (key_id,))
+    return True
 
 
 def _given(request: Request) -> str:
@@ -209,25 +218,80 @@ def require(scope: str):
     return dependency
 
 
+# --- общее хранилище лимитов и учёта ---------------------------------------
+
+
+def _db() -> sqlite3.Connection:
+    """Соединение на поток. WAL: читатели не ждут писателя."""
+    path = str(config.settings.data_dir / "usage.db")
+    db = getattr(_local, "db", None)
+    if db is None or getattr(_local, "path", None) != path:
+        db = sqlite3.connect(path, timeout=10, isolation_level=None)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA busy_timeout=10000")
+        fresh = db.execute(
+            "SELECT count(*) FROM sqlite_master WHERE name = 'usage'"
+        ).fetchone()[0] == 0
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS buckets (key_id TEXT PRIMARY KEY, tokens REAL, updated REAL)"
+        )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS usage (key_id TEXT PRIMARY KEY, requests INTEGER, "
+            "chars INTEGER, audio_sec REAL, last_used TEXT)"
+        )
+        if fresh:
+            # Счётчики версии 0.2.0 жили в api-keys.json: переносим один раз.
+            for item in _read():
+                u = item.get("usage") or {}
+                if u.get("requests"):
+                    db.execute(
+                        "INSERT OR IGNORE INTO usage VALUES (?, ?, ?, ?, ?)",
+                        (item["id"], u.get("requests", 0), u.get("chars", 0),
+                         u.get("audio_sec", 0.0), item.get("last_used_at")),
+                    )
+        _local.db, _local.path = db, path
+    return db
+
+
+def _usage_rows() -> dict[str, tuple]:
+    rows = _db().execute("SELECT key_id, requests, chars, audio_sec, last_used FROM usage")
+    return {row[0]: row[1:] for row in rows}
+
+
 def check_rate(principal: Principal) -> None:
-    """Лимит запросов ключа: ведро токенов, rate_per_min в минуту."""
+    """Лимит запросов ключа: ведро токенов, rate_per_min в минуту.
+
+    Ведро хранится в SQLite и общее для всех экземпляров на одном томе.
+    """
     if principal.kind != "key" or not principal.rate_per_min:
         return
     capacity = float(principal.rate_per_min)
-    now = time.monotonic()
-    with _lock:
-        tokens, last = _buckets.get(principal.key_id, (capacity, now))
-        tokens = min(capacity, tokens + (now - last) * capacity / 60.0)
-        if tokens < 1.0:
-            wait = int((1.0 - tokens) * 60.0 / capacity) + 1
-            _buckets[principal.key_id] = (tokens, now)
-            metrics.inc("mav_rate_limited_total")
-            raise HTTPException(
-                status_code=429,
-                detail=f"Лимит ключа: {principal.rate_per_min} запросов в минуту.",
-                headers={"Retry-After": str(wait)},
-            )
-        _buckets[principal.key_id] = (tokens - 1.0, now)
+    now = time.time()
+    db = _db()
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        row = db.execute(
+            "SELECT tokens, updated FROM buckets WHERE key_id = ?", (principal.key_id,)
+        ).fetchone()
+        tokens, last = row if row else (capacity, now)
+        tokens = min(capacity, tokens + max(0.0, now - last) * capacity / 60.0)
+        allowed = tokens >= 1.0
+        db.execute(
+            "INSERT OR REPLACE INTO buckets VALUES (?, ?, ?)",
+            (principal.key_id, tokens - 1.0 if allowed else tokens, now),
+        )
+        db.execute("COMMIT")
+    except Exception:
+        db.execute("ROLLBACK")
+        raise
+    if not allowed:
+        wait = int((1.0 - tokens) * 60.0 / capacity) + 1
+        metrics.inc("mav_rate_limited_total")
+        raise HTTPException(
+            status_code=429,
+            detail=f"Лимит ключа: {principal.rate_per_min} запросов в минуту.",
+            headers={"Retry-After": str(wait)},
+        )
 
 
 def check_chars(principal: Principal, text: str) -> None:
@@ -241,31 +305,13 @@ def check_chars(principal: Principal, text: str) -> None:
 def record_usage(principal: Principal, chars: int, audio_sec: float) -> None:
     if principal.kind != "key":
         return
-    with _lock:
-        row = _usage_pending.setdefault(principal.key_id, {"requests": 0, "chars": 0, "audio_sec": 0.0})
-        row["requests"] += 1
-        row["chars"] += chars
-        row["audio_sec"] += audio_sec
-    flush_usage()
+    _db().execute(
+        "INSERT INTO usage VALUES (?, 1, ?, ?, ?) ON CONFLICT(key_id) DO UPDATE SET "
+        "requests = requests + 1, chars = chars + excluded.chars, "
+        "audio_sec = audio_sec + excluded.audio_sec, last_used = excluded.last_used",
+        (principal.key_id, chars, audio_sec, store.now()),
+    )
 
 
 def flush_usage(force: bool = False) -> None:
-    """Записать накопленное использование. Не чаще раза в 10 секунд."""
-    global _last_flush
-    now = time.monotonic()
-    with _lock:
-        if not _usage_pending or (not force and now - _last_flush < USAGE_FLUSH_SEC):
-            return
-        items = _read()
-        stamp = store.now()
-        for item in items:
-            pending = _usage_pending.pop(item["id"], None)
-            if pending:
-                usage = item.setdefault("usage", {"requests": 0, "chars": 0, "audio_sec": 0.0})
-                usage["requests"] += pending["requests"]
-                usage["chars"] += pending["chars"]
-                usage["audio_sec"] = round(usage["audio_sec"] + pending["audio_sec"], 2)
-                item["last_used_at"] = stamp
-        _usage_pending.clear()
-        _write(items)
-        _last_flush = now
+    """Совместимость: учёт пишется сразу в SQLite."""
