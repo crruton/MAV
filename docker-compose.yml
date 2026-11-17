@@ -16,6 +16,21 @@ services:
       # Пусто — движок создаст ключ сам и напечатает его в журнал.
       MAV_TOKEN: ${MAV_TOKEN:-}
       MAV_BACKEND: ${MAV_BACKEND:-auto}
+      MAV_DEFAULT_VOICE: ${MAV_DEFAULT_VOICE:-}
+      # Продакшен (ADR-0013): параллельные синтезы, очередь, кэш, лимиты.
+      MAV_WORKERS: ${MAV_WORKERS:-1}
+      MAV_QUEUE_LIMIT: ${MAV_QUEUE_LIMIT:-32}
+      MAV_QUEUE_TIMEOUT: ${MAV_QUEUE_TIMEOUT:-120}
+      MAV_MAX_CHARS: ${MAV_MAX_CHARS:-20000}
+      MAV_CACHE_MB: ${MAV_CACHE_MB:-256}
+      MAV_RETENTION_DAYS: ${MAV_RETENTION_DAYS:-0}
+      MAV_CORS_ORIGINS: ${MAV_CORS_ORIGINS:-}
+      MAV_METRICS_PUBLIC: ${MAV_METRICS_PUBLIC:-0}
+      MAV_LOG_FORMAT: ${MAV_LOG_FORMAT:-json}
+      # HTTPS без обратного прокси: 1 — самоподписанный сертификат.
+      MAV_TLS: ${MAV_TLS:-0}
+    # Предел памяти: модель ~300 МБ на синтез, кэш на диске.
+    mem_limit: ${MAV_MEM_LIMIT:-2g}
     volumes:
       - mav-data:/data
 

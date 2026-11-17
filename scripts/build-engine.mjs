@@ -5,8 +5,8 @@
  * внутри. electron-builder кладёт её в resources/engine, и приложению не нужен
  * Python на компьютере пользователя (ADR-0008).
  *
- * В сборку входят движок piper-ru (sherpa-onnx) и голос «Денис». Torch не
- * нужен. Пакеты `kokoro` и `ruaccent` добавляются, если стоят в окружении.
+ * В сборку входят движок piper-ru (piper-tts, onnxruntime) и голос «Денис».
+ * Torch не нужен. Пакет `ruaccent` добавляется, если стоит в окружении.
  *
  * Запуск: npm.cmd run build:engine
  * Нужен пакет pyinstaller: pip install pyinstaller
@@ -59,7 +59,7 @@ if (!fs.existsSync(path.join(MODELS, VOICE, 'tokens.txt'))) {
 }
 
 // Необязательные пакеты добавляются, только если они установлены.
-const optional = ['kokoro', 'ruaccent', 'misaki'];
+const optional = ['ruaccent'];
 const probe = py(
   `import importlib.util as u; print(",".join(m for m in ${JSON.stringify(optional)} if u.find_spec(m)))`,
 );
@@ -77,9 +77,13 @@ const args = [
   '--add-data', `${path.join(ROOT, 'renderer')}${sep}mav_engine/web`,
   '--add-data', `${path.join(MODELS, VOICE)}${sep}mav_engine/models/${VOICE}`,
   '--collect-submodules', 'uvicorn',
-  '--collect-all', 'sherpa_onnx',
+  // piper-tts несёт espeak-ng и его данные, onnxruntime — свои библиотеки.
+  '--collect-all', 'piper',
+  '--collect-all', 'onnxruntime',
+  '--collect-submodules', 'cryptography',
+  '--collect-submodules', 'multipart',
+  '--collect-submodules', 'python_multipart',
   '--collect-data', '_soundfile_data',
-  '--hidden-import', 'mav_engine.backends.kokoro_ru',
   ...present.flatMap((name) => ['--collect-all', name]),
   path.join(ROOT, 'engine', 'run_engine.py'),
 ];
@@ -90,6 +94,17 @@ const result = spawnSync(process.execPath, args, { cwd: ROOT, stdio: 'inherit', 
 if (result.status !== 0) {
   console.error('Сборка движка не удалась.');
   process.exit(result.status ?? 1);
+}
+
+// Лишнее для русского: модели иврита и арабского из piper и копия данных
+// espeak-ng в папке голоса (piper берёт свои). Минус ~45 МБ.
+const internal = path.join(OUT, 'mav-engine', '_internal');
+for (const extra of [
+  path.join(internal, 'piper', 'hebrew', 'nakdimon.onnx'),
+  path.join(internal, 'piper', 'tashkeel', 'model.onnx'),
+  path.join(internal, 'mav_engine', 'models', VOICE, 'espeak-ng-data'),
+]) {
+  fs.rmSync(extra, { recursive: true, force: true });
 }
 
 const binary = path.join(OUT, 'mav-engine', process.platform === 'win32' ? 'mav-engine.exe' : 'mav-engine');

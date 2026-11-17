@@ -55,6 +55,7 @@ const jsFiles = [
     .map((name) => path.join(ROOT, 'renderer', name)),
   path.join(ROOT, 'bin', 'mav.mjs'),
   path.join(ROOT, 'scripts', 'build-engine.mjs'),
+  path.join(ROOT, 'scripts', 'load-test.mjs'),
   path.join(ROOT, 'scripts', 'test-engine.mjs'),
   path.join(ROOT, 'scripts', 'check-docs.mjs'),
   path.join(ROOT, 'scripts', 'check-ui.mjs'),

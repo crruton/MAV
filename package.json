@@ -1,6 +1,6 @@
 {
   "name": "mav",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "MAV — русская голосовая студия. Локальный синтез и клонирование речи на CPU",
   "type": "module",
@@ -43,7 +43,8 @@
     "dist": "npm run build:engine && electron-builder --publish never",
     "dist:win": "npm run build:engine && electron-builder --win --publish never",
     "dist:linux": "npm run build:engine && electron-builder --linux --publish never",
-    "docker": "docker compose up -d --build"
+    "docker": "docker compose up -d --build",
+    "load-test": "node scripts/load-test.mjs"
   },
   "devDependencies": {
     "electron": "^38.0.0",

@@ -4,6 +4,7 @@
  *
  *   mav                 запуск на этом компьютере, http://127.0.0.1:3900
  *   mav --lan           доступ из локальной сети (телефон), с ключом
+ *   mav --lan --https   то же по HTTPS: нужно для микрофона на телефоне
  *   mav --port 4000     другой порт
  *   mav --no-open       не открывать браузер
  *   mav --data <папка>  папка данных, по умолчанию ~/.mav
@@ -24,10 +25,11 @@ const START_TIMEOUT_MS = 60000;
 const INSTALL_TIMEOUT_MS = 30 * 60 * 1000;
 
 function parseArgs(argv) {
-  const options = { port: 3900, lan: false, open: true, data: path.join(os.homedir(), '.mav') };
+  const options = { port: 3900, lan: false, https: false, open: true, data: path.join(os.homedir(), '.mav') };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--lan') options.lan = true;
+    else if (arg === '--https') options.https = true;
     else if (arg === '--no-open') options.open = false;
     else if (arg === '--port') options.port = Number(argv[(i += 1)]);
     else if (arg === '--data') options.data = path.resolve(argv[(i += 1)] ?? '');
@@ -131,6 +133,8 @@ function main() {
       ...process.env,
       MAV_PORT: String(options.port),
       MAV_HOST: options.lan ? '0.0.0.0' : '127.0.0.1',
+      MAV_TLS: options.https ? '1' : '0',
+      MAV_TLS_HOSTS: lanAddresses().join(','),
       MAV_DATA_DIR: options.data,
       MAV_MODEL_DIR: process.env.MAV_MODEL_DIR ?? path.join(options.data, 'models'),
       MAV_WEB_DIR: path.join(ROOT, 'renderer'),
@@ -157,11 +161,15 @@ function main() {
 
     const token = buffer.match(/TOKEN=(\S+)/)?.[1];
     const query = token ? `/?key=${encodeURIComponent(token)}` : '/';
-    const local = `http://127.0.0.1:${port}${query}`;
+    const scheme = options.https ? 'https' : 'http';
+    const local = `${scheme}://127.0.0.1:${port}${query}`;
     console.log(`\nMAV ${VERSION} запущен.`);
     console.log(`  На этом компьютере: ${local}`);
     for (const address of options.lan ? lanAddresses() : []) {
-      console.log(`  С телефона в той же сети: http://${address}:${port}${query}`);
+      console.log(`  С телефона в той же сети: ${scheme}://${address}:${port}${query}`);
+    }
+    if (options.https) {
+      console.log('  Сертификат самоподписанный: браузер предупредит. Выберите «Подробнее» → «Перейти на сайт».');
     }
     console.log('  Остановить: Ctrl+C\n');
     if (options.open) setTimeout(() => openBrowser(local), 800);

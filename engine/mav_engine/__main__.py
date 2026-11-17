@@ -48,6 +48,21 @@ def _stored_token() -> str:
     return token
 
 
+def _tls_files():
+    """MAV_TLS=1 — HTTPS. Свой сертификат или самоподписанный (ADR-0014)."""
+    if os.environ.get("MAV_TLS") != "1":
+        return None
+    cert, key = os.environ.get("MAV_TLS_CERT"), os.environ.get("MAV_TLS_KEY")
+    if cert and key:
+        return Path(cert), Path(key)
+    from mav_engine.tls import ensure_cert
+
+    base = os.environ.get("MAV_DATA_DIR")
+    folder = (Path(base) if base else Path.home() / ".mav") / "tls"
+    hosts = [h.strip() for h in os.environ.get("MAV_TLS_HOSTS", "").split(",") if h.strip()]
+    return ensure_cert(folder, hosts)
+
+
 def main() -> int:
     host = os.environ.get("MAV_HOST") or "127.0.0.1"
     port = int(os.environ.get("MAV_PORT") or _free_port(host))
@@ -57,10 +72,14 @@ def main() -> int:
         os.environ["MAV_TOKEN"] = _stored_token()
     token = os.environ.get("MAV_TOKEN", "")
 
+    ssl = _tls_files()
+    scheme = "https" if ssl else "http"
+
     print(f"PORT={port}", flush=True)
+    print(f"SCHEME={scheme}", flush=True)
     if token:
         print(f"TOKEN={token}", flush=True)
-        print(f"Откройте: http://<адрес этого компьютера>:{port}/?key={token}", flush=True)
+        print(f"Откройте: {scheme}://<адрес этого компьютера>:{port}/?key={token}", flush=True)
 
     import uvicorn
 
@@ -71,6 +90,8 @@ def main() -> int:
         app,
         host=host,
         port=port,
+        ssl_certfile=str(ssl[0]) if ssl else None,
+        ssl_keyfile=str(ssl[1]) if ssl else None,
         log_level=os.environ.get("MAV_LOG_LEVEL", "warning"),
         access_log=False,
     )
