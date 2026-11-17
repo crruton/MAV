@@ -179,6 +179,38 @@ def strip_mp3_info(data: bytes) -> bytes:
     return data[size:] if (b"Xing" in head or b"Info" in head) else data
 
 
+class OpusStream:
+    """Один кодер Ogg Opus на весь поток.
+
+    Ogg не требует переписывать заголовок в конце, поэтому готовые страницы
+    отдаются сразу после каждой фразы. Получается один цельный файл.
+    """
+
+    def __init__(self, comment: str = SYNTHETIC_MARK) -> None:
+        import soundfile as sf
+
+        self._buffer = io.BytesIO()
+        self._sent = 0
+        self._file = sf.SoundFile(
+            self._buffer, "w", samplerate=OPUS_RATE, channels=1, format="OGG", subtype="OPUS"
+        )
+        self._file.comment = comment
+
+    def _take(self) -> bytes:
+        data = self._buffer.getvalue()
+        piece, self._sent = data[self._sent:], len(data)
+        return piece
+
+    def write(self, audio: np.ndarray, rate: int) -> bytes:
+        self._file.write(np.clip(change_rate(audio, rate, OPUS_RATE), -1.0, 1.0))
+        self._file.flush()
+        return self._take()
+
+    def close(self) -> bytes:
+        self._file.close()
+        return self._take()
+
+
 def pcm16(audio: np.ndarray) -> bytes:
     return (np.clip(audio, -1.0, 1.0) * 32767).astype("<i2").tobytes()
 

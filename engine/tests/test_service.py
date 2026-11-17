@@ -163,6 +163,18 @@ class TestSpeechApi:
         assert b"Xing" not in body
         assert abs(_ffmpeg_seconds(body) - float(whole.headers["X-MAV-Duration"])) < 0.3
 
+    def test_stream_opus_is_one_file(self, client):
+        text = "Раз. Два. Три."
+        with client.stream(
+            "POST", "/v1/audio/speech",
+            json={"input": text, "voice": "sveta", "response_format": "opus", "stream": True},
+        ) as response:
+            body = b"".join(response.iter_bytes())
+        whole = _speech(client, input=text, response_format="wav")
+        sound, rate = sf.read(io.BytesIO(body), dtype="float32")
+        assert body.count(b"OpusHead") == 1
+        assert abs(len(sound) / rate - float(whole.headers["X-MAV-Duration"])) < 0.2
+
     def test_stream_unsupported_format(self, client):
         assert _speech(client, stream=True, response_format="flac").status_code == 400
 
@@ -301,6 +313,17 @@ class TestDictionaryApi:
         segments = client.post("/v1/phonemize", json={"text": "MAV и замок."}).json()["segments"]
         assert "мав" in segments[0] and "замо́к" in segments[0]
         client.put("/v1/dictionary", json={"entries": []})
+
+    def test_voice_entry_applies_to_its_voice_only(self, client):
+        body = {"entries": [{"word": "ABC", "say": "абвгд", "voices": ["dima"]}]}
+        client.put("/v1/dictionary", json=body)
+        for_dima = client.post("/v1/phonemize", json={"text": "ABC.", "voice": "dima"}).json()
+        for_sveta = client.post("/v1/phonemize", json={"text": "ABC.", "voice": "sveta"}).json()
+        saved = client.get("/v1/dictionary").json()["entries"]
+        client.put("/v1/dictionary", json={"entries": []})
+        assert "абвгд" in for_dima["segments"][0]
+        assert "абвгд" not in for_sveta["segments"][0]
+        assert saved[0]["voices"] == ["dima"]
 
     def test_dictionary_change_invalidates_cache(self, client):
         first = _speech(client, input="ABC.", response_format="wav")

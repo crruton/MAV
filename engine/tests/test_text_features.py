@@ -84,6 +84,25 @@ class TestDictionary:
         ])
         assert [e.say for e in saved] == ["котэ"]
 
+    def test_voice_specific_entries(self):
+        dictionary.save([
+            dictionary.Entry(word="замок", say="з+амок"),
+            dictionary.Entry(word="замок", say="зам+ок", voices=["dima"]),
+        ])
+        assert dictionary.apply("замок") == "з+амок"
+        assert dictionary.apply("замок", ("sveta",)) == "з+амок"
+        # Запись для голоса важнее общей.
+        assert dictionary.apply("замок", ("dima",)) == "зам+ок"
+        # Голос на основе dima получает его запись.
+        assert dictionary.apply("замок", ("custom:0123456789ab", "dima")) == "зам+ок"
+
+    def test_same_word_for_different_voices_kept(self):
+        saved = dictionary.save([
+            dictionary.Entry(word="кот", say="кошак", voices=["dima"]),
+            dictionary.Entry(word="кот", say="котэ"),
+        ])
+        assert len(saved) == 2
+
     def test_empty_values_rejected(self):
         with pytest.raises(ValueError):
             dictionary.Entry(word=" ", say="x")

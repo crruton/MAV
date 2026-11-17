@@ -1,8 +1,12 @@
 """Словарь произношения.
 
 Запись: слово или фраза → как читать. Замена может содержать ударение
-(«зам+ок») и фонемы IPA в двойных скобках: «[[ˈajtʲi]]». Словарь общий для
-всех голосов и хранится в `<данные>/dictionary.json`.
+(«зам+ок») и фонемы IPA в двойных скобках: «[[ˈajtʲi]]». Хранится в
+`<данные>/dictionary.json`.
+
+Поле `voices` ограничивает запись голосами. Пусто — для всех. Запись для
+встроенного голоса действует и на пресеты и свои голоса на его основе.
+Запись для голоса важнее общей записи того же слова.
 """
 
 from __future__ import annotations
@@ -26,6 +30,12 @@ class Entry(BaseModel):
     say: str = Field(min_length=1, max_length=300)
     case_sensitive: bool = False
     note: str = Field(default="", max_length=200)
+    voices: list[str] = Field(default_factory=list, description="id голосов; пусто — все")
+
+    @field_validator("voices")
+    @classmethod
+    def _voices(cls, value: list[str]) -> list[str]:
+        return sorted({v.strip() for v in value if v and v.strip()})
 
     @field_validator("word", "say")
     @classmethod
@@ -54,10 +64,10 @@ def save(entries: list[Entry]) -> list[Entry]:
     global _cache
     if len(entries) > MAX_ENTRIES:
         raise ValueError(f"В словаре больше {MAX_ENTRIES} записей.")
-    seen: dict[str, Entry] = {}
+    seen: dict[tuple, Entry] = {}
     for entry in entries:
-        key = entry.word if entry.case_sensitive else entry.word.lower()
-        seen[key] = entry  # повтор слова — побеждает последняя запись
+        word = entry.word if entry.case_sensitive else entry.word.lower()
+        seen[(word, tuple(entry.voices))] = entry  # повтор — побеждает последняя
     data = {
         "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "entries": [e.model_dump() for e in seen.values()],
@@ -85,17 +95,22 @@ def _compiled() -> tuple[list[Entry], list]:
             except (OSError, ValueError, TypeError):
                 entries = []
         # Длинные фразы раньше коротких: «Санкт-Петербург» раньше «Санкт».
+        # При равной длине запись для голоса раньше общей.
         rules = []
-        for entry in sorted(entries, key=lambda e: len(e.word), reverse=True):
+        ordered = sorted(entries, key=lambda e: (len(e.word), bool(e.voices)), reverse=True)
+        for entry in ordered:
             flags = 0 if entry.case_sensitive else re.IGNORECASE
             pattern = re.compile(rf"(?<![\ẃ]){re.escape(entry.word)}(?![\ẃ])", flags)
-            rules.append((pattern, entry.say))
+            rules.append((pattern, entry.say, frozenset(entry.voices)))
         _cache = (mtime, entries, rules)
         return entries, rules
 
 
-def apply(text: str) -> str:
-    """Применить словарь к тексту. Замены не применяются повторно."""
+def apply(text: str, voices: tuple[str, ...] = ()) -> str:
+    """Применить словарь к тексту. Замены не применяются повторно.
+
+    voices — голос запроса и его основа: записи для других голосов пропускаются.
+    """
     rules = _compiled()[1]
     if not rules:
         return text
@@ -106,7 +121,9 @@ def apply(text: str) -> str:
         done.append(value)
         return chr(0xF500 + len(done) - 1)
 
-    for pattern, say in rules:
+    for pattern, say, only in rules:
+        if only and not only.intersection(voices):
+            continue
         text = pattern.sub(lambda _m, s=say: hide(s), text)
     for index, value in enumerate(done):
         text = text.replace(chr(0xF500 + index), value)

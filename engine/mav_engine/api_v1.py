@@ -23,7 +23,7 @@ router = APIRouter(prefix="/v1")
 
 MODEL_IDS = ("mav-tts", "tts-1", "tts-1-hd", "gpt-4o-mini-tts")
 Format = Literal["mp3", "opus", "aac", "flac", "wav", "pcm"]
-STREAM_FORMATS = ("wav", "pcm", "mp3")
+STREAM_FORMATS = ("wav", "pcm", "mp3", "opus")
 
 
 class SpeechRequest(BaseModel):
@@ -33,7 +33,7 @@ class SpeechRequest(BaseModel):
     response_format: Format = "mp3"
     speed: float = Field(1.0, ge=0.25, le=4.0, description="Множитель темпа")
     instructions: str | None = Field(None, description="Принимается и не используется")
-    stream: bool = Field(False, description="Отдавать по фразам: wav, pcm и mp3")
+    stream: bool = Field(False, description="Отдавать по фразам: wav, pcm, mp3, opus")
     settings: dict | None = Field(None, description="Разовые настройки голоса поверх сохранённых")
 
 
@@ -125,26 +125,33 @@ def speech(req: SpeechRequest, principal: auth.Principal = Depends(auth.require(
 
     if req.stream:
         if req.response_format not in STREAM_FORMATS:
-            _fail(400, "Поток — только для wav, pcm и mp3.", "stream_format")
+            _fail(400, "Поток — только для wav, pcm, mp3 и opus.", "stream_format")
         voice, rate, chunks = _run(lambda: synthesizer.stream(req.input, req.voice, overrides or None))
         out_rate = audio.PCM_RATE if req.response_format == "pcm" else rate
 
         def body():
             chars = len(req.input)
             seconds = 0.0
+            opus = None
             if req.response_format == "wav":
                 yield audio.wav_stream_header(out_rate)
+            elif req.response_format == "opus":
+                opus = audio.OpusStream(audio.CLONED_MARK if voice.cloned else audio.SYNTHETIC_MARK)
             for sound, chunk_rate in chunks:
                 seconds += len(sound) / chunk_rate
-                if req.response_format == "mp3":
+                if opus is not None:
+                    yield opus.write(sound, chunk_rate)
+                elif req.response_format == "mp3":
                     # Кадры MP3 независимы: файлы фраз склеиваются в один поток.
                     yield audio.strip_mp3_info(audio.encode(sound, chunk_rate, "mp3"))
                 else:
                     yield audio.pcm16(audio.change_rate(sound, chunk_rate, out_rate))
+            if opus is not None:
+                yield opus.close()
             auth.record_usage(principal, chars, seconds)
 
         media = audio.FORMATS[req.response_format][1]
-        rate_header = out_rate if req.response_format != "mp3" else None
+        rate_header = {"mp3": None, "opus": audio.OPUS_RATE}.get(req.response_format, out_rate)
         return StreamingResponse(body(), media_type=media, headers=_headers(voice, None, rate_header))
 
     data, voice, duration, hit = _run(
@@ -172,7 +179,8 @@ def _headers(voice, duration, rate) -> dict:
 @router.post("/phonemize")
 def phonemize(req: PhonemizeRequest, _: auth.Principal = Depends(auth.require("tts"))) -> dict:
     """Как движок прочитает текст: нормализация, ударения, фонемы."""
-    steps, accent = _run(lambda: synthesizer.plan(req.text))
+    voice = _run(lambda: synthesizer.resolve(req.voice))
+    steps, accent = _run(lambda: synthesizer.plan(req.text, (voice.voice_id, voice.base)))
     return {
         "segments": [v[0] for k, v in steps if k == "say"],
         "phonemes": _run(lambda: synthesizer.phonemes(req.text, req.voice)),

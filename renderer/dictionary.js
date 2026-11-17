@@ -1,9 +1,9 @@
 /**
- * Словарь произношения: слово → как читать. Общий для всех голосов.
- * Сервер — GET/PUT /v1/dictionary (ADR-0012).
+ * Словарь произношения: слово → как читать. Для всех голосов или для
+ * выбранных. Сервер — GET/PUT /v1/dictionary (ADR-0012).
  */
 
-import { api, el, field, hooks, openModal, playBlob, speakBlob, toast } from './core.js';
+import { api, el, field, hooks, openModal, playBlob, speakBlob, state, toast } from './core.js';
 
 export async function showDictionary() {
   let entries = [];
@@ -19,16 +19,23 @@ export async function showDictionary() {
   const word = el('input', { type: 'text', maxlength: '100', placeholder: 'Как написано: IT, замок, ООО' });
   const say = el('input', { type: 'text', maxlength: '300', placeholder: 'Как читать: ай-ти, зам+ок, о-о-о' });
   const caseSensitive = el('input', { type: 'checkbox' });
+  // Голос записи: пусто — для всех. Запись встроенного голоса действует и на
+  // голоса на его основе.
+  const voiceName = (id) => state.voices.find((v) => v.id === id)?.name ?? id;
+  const forVoice = el('select', { class: 'select', 'aria-label': 'Для какого голоса' }, [
+    el('option', { value: '', text: 'Для всех голосов' }),
+    ...state.voices.map((v) => el('option', { value: v.id, text: `Только «${v.name}»` })),
+  ]);
   const addButton = el('button', { class: 'btn primary', type: 'button', text: 'Добавить' });
   const search = el('input', { type: 'search', placeholder: 'Поиск по словарю', 'aria-label': 'Поиск по словарю' });
   const list = el('div', { class: 'list' });
   const counter = el('span', { class: 'hint-text' });
 
-  async function listen(text, button) {
+  async function listen(text, button, voice) {
     if (!text.trim()) return;
     button.disabled = true;
     try {
-      playBlob(player, await speakBlob({ input: text, voice: hooks.currentVoice() || 'default' }));
+      playBlob(player, await speakBlob({ input: text, voice: voice || hooks.currentVoice() || 'default' }));
     } catch (error) {
       toast(error.message, 'err');
     } finally {
@@ -54,6 +61,7 @@ export async function showDictionary() {
     word.value = '';
     say.value = '';
     caseSensitive.checked = false;
+    forVoice.value = '';
     addButton.textContent = 'Добавить';
   }
 
@@ -69,12 +77,22 @@ export async function showDictionary() {
     }
     for (const [entry, index] of shown) {
       const play = el('button', { class: 'btn ghost small', type: 'button', text: '▶', 'aria-label': `Прослушать «${entry.word}»` });
-      play.addEventListener('click', () => listen(entry.word, play));
+      play.addEventListener('click', () => listen(entry.word, play, entry.voices?.[0]));
       list.append(
         el('div', { class: 'list-item' }, [
           el('div', { class: 'grow' }, [
             el('div', { class: 'title' }, [entry.word, el('span', { class: 'arrow', text: ' → ' }), entry.say]),
-            entry.case_sensitive ? el('div', { class: 'sub', text: 'с учётом регистра' }) : null,
+            entry.case_sensitive || entry.voices?.length
+              ? el('div', {
+                  class: 'sub',
+                  text: [
+                    entry.voices?.length ? `только ${entry.voices.map(voiceName).join(', ')}` : '',
+                    entry.case_sensitive ? 'с учётом регистра' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · '),
+                })
+              : null,
           ]),
           el('div', { class: 'actions' }, [
             play,
@@ -87,6 +105,7 @@ export async function showDictionary() {
                 word.value = entry.word;
                 say.value = entry.say;
                 caseSensitive.checked = entry.case_sensitive;
+                forVoice.value = entry.voices?.[0] ?? '';
                 addButton.textContent = 'Сохранить';
                 word.focus();
               },
@@ -105,7 +124,13 @@ export async function showDictionary() {
 
   addButton.addEventListener('click', async () => {
     if (!word.value.trim() || !say.value.trim()) return toast('Заполните оба поля.');
-    const entry = { word: word.value, say: say.value, case_sensitive: caseSensitive.checked, note: '' };
+    const entry = {
+      word: word.value,
+      say: say.value,
+      case_sensitive: caseSensitive.checked,
+      note: '',
+      voices: forVoice.value ? [forVoice.value] : [],
+    };
     const index = editing;
     resetForm();
     try {
@@ -123,7 +148,7 @@ export async function showDictionary() {
   search.addEventListener('input', render);
 
   const tryButton = el('button', { class: 'btn', type: 'button', text: '▶ Как прочитает' });
-  tryButton.addEventListener('click', () => listen(say.value, tryButton));
+  tryButton.addEventListener('click', () => listen(say.value, tryButton, forVoice.value));
 
   const importInput = el('input', { type: 'file', accept: 'application/json,.json', hidden: true });
   importInput.addEventListener('change', async () => {
@@ -165,11 +190,12 @@ export async function showDictionary() {
         el('code', { text: 'зам+ок' }),
         '. Точное звучание — фонемы IPA в двойных скобках: ',
         el('code', { text: '[[ˈajtʲi]]' }),
-        '. Словарь общий для всех голосов и API.',
+        '. Запись действует для всех голосов или только для выбранного.',
       ]),
       el('div', { class: 'dict-form' }, [
         field('Слово', word),
         field('Как читать', say),
+        field('Голос', forVoice),
         el('label', { class: 'check' }, [caseSensitive, el('span', { text: 'Учитывать регистр' })]),
         el('div', { class: 'row' }, [tryButton, addButton]),
       ]),

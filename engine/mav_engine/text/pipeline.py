@@ -46,12 +46,17 @@ def _show_blocks(text: str, blocks: list[str]) -> str:
     return re.sub(r" {2,}", " ", text).strip()
 
 
-def prepare(text: str, use_accent: bool = True, use_dictionary: bool = True) -> Prepared:
+def prepare(
+    text: str,
+    use_accent: bool = True,
+    use_dictionary: bool = True,
+    voices: tuple[str, ...] = (),
+) -> Prepared:
     """Полный проход подготовки текста к синтезу.
 
     Ударение в результате — U+0301 после гласной.
     """
-    source = dictionary.apply(text) if use_dictionary else text
+    source = dictionary.apply(text, voices) if use_dictionary else text
     source = stress.to_acute(source)
     hidden, blocks = _hide_blocks(source)
 

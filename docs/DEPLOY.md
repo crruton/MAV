@@ -110,7 +110,7 @@ server {
     location / {
         proxy_pass http://127.0.0.1:3900;
         proxy_set_header X-Request-ID $request_id;
-        # Поток wav, pcm и mp3: не копить ответ в прокси.
+        # Поток: не копить ответ в прокси.
         proxy_buffering off;
         proxy_read_timeout 300s;
     }

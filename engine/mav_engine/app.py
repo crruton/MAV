@@ -304,7 +304,12 @@ def prepare_only(req: TtsRequest, _: auth.Principal = Depends(admin)) -> dict:
     from . import stress
     from .text.pipeline import prepare
 
-    prepared = prepare(req.text)
+    try:
+        voice = synthesizer.resolve(req.voice)
+        ids = (voice.voice_id, voice.base)
+    except Exception:  # noqa: BLE001 — показ подготовки без голоса тоже полезен
+        ids = ()
+    prepared = prepare(req.text, voices=ids)
     try:
         phonemes = synthesizer.phonemes(req.text, req.voice)
     except Exception:  # noqa: BLE001 — фонемы для показа необязательны

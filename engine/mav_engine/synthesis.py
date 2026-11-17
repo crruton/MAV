@@ -248,8 +248,11 @@ class Synthesizer:
 
     # --- текст -------------------------------------------------------------
 
-    def plan(self, text: str) -> tuple[list[tuple[str, object]], bool]:
-        """Текст → список ("say", (фраза, темп)) и ("pause", мс)."""
+    def plan(self, text: str, voices: tuple[str, ...] = ()) -> tuple[list[tuple[str, object]], bool]:
+        """Текст → список ("say", (фраза, темп)) и ("pause", мс).
+
+        voices — голос и его основа: для записей словаря отдельных голосов.
+        """
         items = ssml.parse(text) if ssml.is_ssml(text) else [ssml.Speech(text)]
         steps: list[tuple[str, object]] = []
         accent_applied = False
@@ -257,7 +260,7 @@ class Synthesizer:
             if isinstance(item, ssml.Pause):
                 steps.append(("pause", item.ms))
                 continue
-            prepared = prepare(item.text)
+            prepared = prepare(item.text, voices=voices)
             accent_applied = accent_applied or prepared.accent_applied
             steps.extend(("say", (segment, item.rate)) for segment in prepared.segments)
         return steps, accent_applied
@@ -301,7 +304,7 @@ class Synthesizer:
     def render(self, text: str, voice_id: str, overrides: dict | None = None) -> Result:
         started = time.perf_counter()
         voice = self._with_overrides(self.resolve(voice_id), overrides)
-        steps, accent_applied = self.plan(text)
+        steps, accent_applied = self.plan(text, (voice.voice_id, voice.base))
         if not any(kind == "say" for kind, _ in steps):
             raise ValueError("В тексте нечего озвучивать.")
         with self.gate.slot():
@@ -322,7 +325,7 @@ class Synthesizer:
         ответом, а не обрывом потока.
         """
         voice = self._with_overrides(self.resolve(voice_id), overrides)
-        steps, _ = self.plan(text)
+        steps, _ = self.plan(text, (voice.voice_id, voice.base))
         if not any(kind == "say" for kind, _ in steps):
             raise ValueError("В тексте нечего озвучивать.")
         rate = self.backend.sample_rate(voice.base)
@@ -400,7 +403,7 @@ class Synthesizer:
 
     def phonemes(self, text: str, voice_id: str) -> list[str]:
         voice = self.resolve(voice_id)
-        steps, _ = self.plan(text)
+        steps, _ = self.plan(text, (voice.voice_id, voice.base))
         out = []
         for kind, value in steps:
             if kind == "say":
