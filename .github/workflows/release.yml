@@ -1,18 +1,43 @@
 name: Release
 
 # Сборка установщиков: exe (Windows), AppImage и tar.gz (Linux), пакет npm.
-# Запуск вручную или по тегу v*. Сборка под macOS (dmg) настроена в
-# electron-builder.yml; чтобы включить её, добавьте macos-latest в matrix.
+# Файлы выкладываются в черновик релиза v<версия из package.json>: черновик
+# видят только участники репозитория, квота артефактов Actions не тратится.
+# Опубликовать черновик — вручную на странице Releases.
+# Сборка под macOS (dmg) настроена в electron-builder.yml; чтобы включить её,
+# добавьте macos-latest в matrix.
 on:
   workflow_dispatch:
   push:
     tags: ['v*']
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
+  draft:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: tag
+        run: echo "tag=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Черновик релиза
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Черновик $TAG уже есть: файлы будут заменены."
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft \
+              --target "$GITHUB_SHA" --title "MAV $TAG" \
+              --notes "Черновик. Собрано из $GITHUB_SHA. Что изменилось — CHANGELOG.md."
+          fi
+
   desktop:
+    needs: draft
     strategy:
       fail-fast: false
       matrix:
@@ -35,20 +60,20 @@ jobs:
           "$PY" -m pip install -e "engine[dev]" pyinstaller
       - run: npm run check
       - run: npm run dist
+      - name: В черновик релиза
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mav-${{ matrix.os }}
-          path: |
-            dist/*.exe
-            dist/*.AppImage
-            dist/*.tar.gz
-          if-no-files-found: error
-          # Установщики крупные: без срока хранения кончается квота артефактов.
-          retention-days: 14
+          TAG: ${{ needs.draft.outputs.tag }}
+        run: |
+          cd dist
+          files=$(ls *.exe *.AppImage *.tar.gz 2>/dev/null || true)
+          [ -n "$files" ] || { echo "Нет установщиков в dist"; exit 1; }
+          sha256sum $files > "SHA256SUMS-${{ runner.os }}.txt"
+          gh release upload "$TAG" $files "SHA256SUMS-${{ runner.os }}.txt" --clobber --repo "$GITHUB_REPOSITORY"
 
   npm-package:
+    needs: draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -56,10 +81,8 @@ jobs:
         with:
           node-version: 22
       - run: npm pack
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mav-npm
-          path: mav-*.tgz
-          if-no-files-found: error
-          # Установщики крупные: без срока хранения кончается квота артефактов.
-          retention-days: 14
+      - name: В черновик релиза
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.draft.outputs.tag }}
+        run: gh release upload "$TAG" mav-*.tgz --clobber --repo "$GITHUB_REPOSITORY"

@@ -71,7 +71,9 @@ mav
 ### Установщик (exe, tar.gz, AppImage, dmg)
 
 Python и Node.js не нужны. Установщики собирает GitHub Actions
-(`.github/workflows/release.yml`). Локальная сборка под свою систему:
+(`.github/workflows/release.yml`) и выкладывает в черновик релиза на
+странице Releases вместе с контрольными суммами. Локальная сборка под свою
+систему:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install pyinstaller
