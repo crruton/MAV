@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MAV — русская голосовая студия</title>
+<meta name="description" content="Локальный сервис синтеза русской речи со своими голосами и API для других приложений. Работает на CPU без GPU. Открывается в окне приложения, в браузере и на телефоне в той же сети. Код — MIT. Веса моделей — по своим лицензиям, см. docs/ENGINES.md.">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://crruton.github.io/MAV/">
+<meta property="og:type" content="website"><meta property="og:title" content="MAV — русская голосовая студия"><meta property="og:description" content="Локальный сервис синтеза русской речи со своими голосами и API для других приложений. Работает на CPU без GPU. Открывается в окне приложения, в браузере и на телефоне в той же сети. Код — MIT. Веса моделей — по своим лицензиям, см. docs/ENGINES.md.">
+<meta property="og:url" content="https://crruton.github.io/MAV/"><meta property="og:site_name" content="MAV"><meta property="og:locale" content="ru_RU">
+<meta property="og:image" content="https://opengraph.githubassets.com/1/crruton/MAV"><meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "MAV — русская голосовая студия", "description": "Локальный сервис синтеза русской речи со своими голосами и API для других приложений. Работает на CPU без GPU. Открывается в окне приложения, в браузере и на телефоне в той же сети. Код — MIT. Веса моделей — по своим лицензиям, см. docs/ENGINES.md.", "url": "https://crruton.github.io/MAV/", "codeRepository": "https://github.com/crruton/MAV", "inLanguage": "ru", "programmingLanguage": "Python", "license": "NOASSERTION", "dateModified": "2026-11-18T08:04:55Z", "author": {"@type": "Person", "name": "crruton", "url": "https://github.com/crruton"}}</script>
+<style>:root{color-scheme:light dark;--bg:#fff;--fg:#1b1f24;--mut:#57606a;--line:#d8dee4;--acc:#0b5fff;--code:#f4f6f8}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1216;--fg:#e6e9ed;--mut:#9aa4ae;--line:#2b323a;--acc:#6ea0ff;--code:#181d23}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header,main,footer{max-width:860px;margin:0 auto;padding:0 20px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-top:20px;padding-bottom:12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header a.brand{font-weight:700;color:var(--fg);text-decoration:none}header nav a{margin-left:14px}
+a{color:var(--acc)}.btn{display:inline-block;border:1px solid var(--line);border-radius:8px;padding:4px 12px;text-decoration:none}
+main{padding-top:8px;padding-bottom:40px;overflow-wrap:anywhere}h1{font-size:2.1em;line-height:1.2}h2{margin-top:1.8em;border-bottom:1px solid var(--line);padding-bottom:.2em}
+pre{background:var(--code);padding:14px;border-radius:8px;overflow-x:auto;font-size:14px}code{background:var(--code);padding:1px 5px;border-radius:4px;font-size:.9em}pre code{padding:0;background:none}
+table{border-collapse:collapse;display:block;overflow-x:auto;max-width:100%}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+img{max-width:100%;height:auto}blockquote{margin:0;padding-left:16px;border-left:4px solid var(--line);color:var(--mut)}
+footer{border-top:1px solid var(--line);padding-top:16px;padding-bottom:32px;color:var(--mut);font-size:14px}footer a{margin-right:12px;white-space:nowrap}</style>
+</head>
+<body>
+<header><a class="brand" href="https://crruton.github.io/MAV/">MAV</a><nav><a class="btn" href="https://github.com/crruton/MAV">Исходный код на GitHub</a></nav></header>
+<main>
+<h1 id="mav">MAV — русская голосовая студия</h1>
+<p>Локальный сервис синтеза русской речи со своими голосами и API для других
+приложений. Работает на CPU без GPU. Открывается в окне приложения, в
+браузере и на телефоне в той же сети.
+Код — MIT. Веса моделей — по своим лицензиям, см. <a href="https://github.com/crruton/MAV/blob/main/docs/ENGINES.md">docs/ENGINES.md</a>.</p>
+<h2 id="_1">Что уже есть</h2>
+<table>
+<thead>
+<tr>
+<th>Возможность</th>
+<th>Статус</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Синтез <code>piper-ru</code> без torch: голоса Денис, Дмитрий, Ирина, Руслан</td>
+<td>готово, RTF 0.03</td>
+</tr>
+<tr>
+<td>Настройки голоса: темп, высота, выразительность, ритм, тембр, громкость, паузы</td>
+<td>готово, с предпрослушкой</td>
+</tr>
+<tr>
+<td>Пресеты: встроенный голос со своими настройками</td>
+<td>готово</td>
+</tr>
+<tr>
+<td>Ударение в тексте «зам+ок», словарь произношения, фонемы <code>[[…]]</code>, SSML</td>
+<td>готово</td>
+</tr>
+<tr>
+<td>Нормализация: числа, даты порядковыми, деньги, сокращения</td>
+<td>готово</td>
+</tr>
+<tr>
+<td>Латиница: API, iPhone, OpenAI, XIX век, Пётр I</td>
+<td>готово, читается кириллицей</td>
+</tr>
+<tr>
+<td>Свой голос: запись с микрофона или файл, проверка качества, согласие, журнал</td>
+<td>готово. Это подстройка высоты и окраски, не точная копия</td>
+</tr>
+<tr>
+<td>API для приложений, совместимый с OpenAI: ключи, права, лимиты, учёт</td>
+<td>готово, см. <a href="https://github.com/crruton/MAV/blob/main/docs/API.md">docs/API.md</a></td>
+</tr>
+<tr>
+<td>Форматы: mp3, wav, flac, opus, aac, pcm; поток wav, pcm, mp3, opus</td>
+<td>готово, aac требует ffmpeg</td>
+</tr>
+<tr>
+<td>Продакшен: очередь, кэш, <code>/ready</code>, <code>/metrics</code>, журнал JSON</td>
+<td>готово, см. <a href="https://github.com/crruton/MAV/blob/main/docs/DEPLOY.md">docs/DEPLOY.md</a></td>
+</tr>
+<tr>
+<td>Раскладки: телефон в обеих ориентациях, планшет, ноутбук, монитор</td>
+<td>готово, на настоящем iPhone не проверено</td>
+</tr>
+<tr>
+<td>HTTPS в домашней сети для микрофона на телефоне</td>
+<td>готово, на настоящем iPhone не проверено</td>
+</tr>
+<tr>
+<td>Запуск: Docker Compose, npm, tar.gz и AppImage</td>
+<td>собраны и запущены на Linux</td>
+</tr>
+<tr>
+<td>Установщик exe</td>
+<td>собирает GitHub Actions, на Windows не запускался</td>
+</tr>
+<tr>
+<td>Нейросетевое клонирование</td>
+<td>нет, см. <a href="https://github.com/crruton/MAV/blob/main/docs/BACKLOG.md">бэклог</a></td>
+</tr>
+</tbody>
+</table>
+<p>Голос «Денис» входит в установщик и образ Docker: приложение говорит сразу.
+Остальные голоса скачиваются из интерфейса при первом выборе (по 64 МБ, с
+GitHub).</p>
+<table>
+<thead>
+<tr>
+<th>Голос</th>
+<th>Лицензия</th>
+<th>Коммерческое использование</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Денис</td>
+<td>CC0</td>
+<td>да</td>
+</tr>
+<tr>
+<td>Дмитрий</td>
+<td>CC0</td>
+<td>да</td>
+</tr>
+<tr>
+<td>Ирина</td>
+<td>не указана</td>
+<td>на свой риск</td>
+</tr>
+<tr>
+<td>Руслан</td>
+<td>CC BY-NC-SA 4.0</td>
+<td>нет</td>
+</tr>
+</tbody>
+</table>
+<h2 id="_2">Запуск</h2>
+<h3 id="docker-compose">Docker Compose</h3>
+<p>Нужен только Docker.</p>
+<pre><code class="language-powershell">docker compose up -d --build
+docker compose logs mav
+</code></pre>
+<p>Журнал покажет адрес с ключом. Настройки — в <code>.env</code>, образец в <code>.env.example</code>.</p>
+<h3 id="npm">npm</h3>
+<p>Нужны Node.js 20+ и Python 3.10–3.12.</p>
+<pre><code class="language-powershell">npm.cmd install -g github:crruton/MAV
+mav
+</code></pre>
+<p>Первый запуск создаёт окружение Python в <code>~/.mav</code>. Голос скачивается при
+первой озвучке. Ключи команды:</p>
+<table>
+<thead>
+<tr>
+<th>Ключ</th>
+<th>Назначение</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--lan</code></td>
+<td>открыть доступ из локальной сети, с ключом</td>
+</tr>
+<tr>
+<td><code>--https</code></td>
+<td>HTTPS с самоподписанным сертификатом: нужен для микрофона на телефоне</td>
+</tr>
+<tr>
+<td><code>--port 4000</code></td>
+<td>другой порт, по умолчанию 3900</td>
+</tr>
+<tr>
+<td><code>--no-open</code></td>
+<td>не открывать браузер</td>
+</tr>
+</tbody>
+</table>
+<h3 id="exe-targz-appimage-dmg">Установщик (exe, tar.gz, AppImage, dmg)</h3>
+<p>Python и Node.js не нужны. Установщики собирает GitHub Actions
+(<code>.github/workflows/release.yml</code>) и выкладывает в черновик релиза на
+странице Releases вместе с контрольными суммами. Локальная сборка под свою
+систему:</p>
+<pre><code class="language-powershell">.\.venv\Scripts\python.exe -m pip install pyinstaller
+npm.cmd run dist
+</code></pre>
+<p>Результат — в папке <code>dist</code>. Ярлык на рабочем столе создаёт установщик.</p>
+<h3 id="_3">Из исходников</h3>
+<pre><code class="language-powershell">npm.cmd install
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e &quot;engine[dev]&quot;
+npm.cmd start          # окно приложения
+npm.cmd run serve      # сервис в браузере
+npm.cmd run shortcut   # ярлык на рабочем столе
+</code></pre>
+<h2 id="_4">Телефон</h2>
+<ol>
+<li>Запустите <code>mav --lan --https</code>.</li>
+<li>Откройте на телефоне адрес из окна запуска. Телефон и компьютер должны быть
+   в одной сети.</li>
+<li>Браузер предупредит о сертификате: он самоподписанный. Выберите
+   «Подробнее» → «Перейти на сайт».</li>
+<li>В Safari: «Поделиться» → «На экран Домой».</li>
+</ol>
+<p>Без <code>--https</code> всё работает, кроме записи голоса с микрофона: браузер даёт
+микрофон только по HTTPS. Решение — <a href="https://github.com/crruton/MAV/blob/main/docs/adr/0014-microphone-and-https.md">ADR-0014</a>.</p>
+<p>Для доступа из интернета — только за обратным прокси с TLS, см.
+<a href="https://github.com/crruton/MAV/blob/main/docs/DEPLOY.md">docs/DEPLOY.md</a>.</p>
+<h2 id="api">API для приложений</h2>
+<p>Озвучка совместима с OpenAI: подставьте адрес MAV как <code>base_url</code>.</p>
+<pre><code class="language-python">from openai import OpenAI
+
+client = OpenAI(base_url=&quot;http://127.0.0.1:3900/v1&quot;, api_key=&quot;mav_ВАШ_КЛЮЧ&quot;)
+client.audio.speech.create(model=&quot;mav-tts&quot;, voice=&quot;denis&quot;, input=&quot;Привет!&quot;).write_to_file(&quot;speech.mp3&quot;)
+</code></pre>
+<p>Ключ, адрес и примеры для curl, Python и JavaScript — в окне «API».
+Полное описание — <a href="https://github.com/crruton/MAV/blob/main/docs/API.md">docs/API.md</a>, схема — <code>/docs</code> на адресе
+сервиса.</p>
+<h2 id="_5">Свой голос</h2>
+<p>Окно «Голоса» → «Голос из записи»: запишите текст с экрана в микрофон или
+загрузите файл, проверьте отчёт о качестве, укажите, кто дал согласие.
+MAV измеряет высоту и окраску записи и подстраивает под неё встроенный голос. Получается похоже, но это не точная
+копия. Без согласия движок профиль не создаёт. Каждое использование своего
+голоса пишется в журнал, файл получает метку синтетической речи. Решение — <a href="https://github.com/crruton/MAV/blob/main/docs/adr/0007-voice-cloning-with-consent.md">ADR-0007</a>.</p>
+<h2 id="_6">Настройка голосов и произношения</h2>
+<ul>
+<li>«Голоса» → «Настроить»: ползунки темпа, высоты, выразительности, ритма,
+  тембра, громкости и пауз; кнопка «Прослушать» проверяет без сохранения.</li>
+<li>«Словарь»: как читать слово. <code>IT</code> → <code>ай-ти</code>, <code>замок</code> → <code>зам+ок</code>. Запись —
+  для всех голосов или только для выбранного.</li>
+<li>Ударение прямо в тексте: <code>На двери висел зам+ок</code>.</li>
+<li>«Как прочитает» показывает ударения и фонемы.</li>
+</ul>
+<h2 id="_7">Требования</h2>
+<ul>
+<li>Windows 10/11, Linux или macOS</li>
+<li>4 ГБ ОЗУ минимум, 6 ГБ рекомендуется</li>
+<li>GPU не нужен</li>
+</ul>
+<h2 id="_8">Проверка</h2>
+<pre><code class="language-powershell">npm.cmd run check        # документация, интерфейс, синтаксис JS, тесты движка
+npm.cmd run test:node    # сквозной путь: движок, /health, синтез, WAV
+npm.cmd run docs:check   # только документация
+npm.cmd run check:ui     # только согласованность интерфейса
+npm.cmd run load-test -- --clients 4 --requests 40   # нагрузка на запущенный сервис
+</code></pre>
+<p><code>test:node</code> использует бэкенд <code>stub</code> и не требует моделей.</p>
+<h2 id="_9">Структура</h2>
+<pre><code>MAV/
+├─ bin/          команда mav: запуск сервиса без Electron
+├─ electron/     главный процесс, окно, запуск движка
+├─ renderer/     интерфейс: app, core, voices, recorder, dictionary, connect
+├─ engine/       Python-движок: API, синтез, голоса, словарь, ключи, метрики
+├─ docs/         архитектура, движки, ADR
+├─ openspec/     предложения изменений
+└─ scripts/      проверки и сборка
+</code></pre>
+<h2 id="_10">Документация</h2>
+<ul>
+<li><a href="https://github.com/crruton/MAV/blob/main/docs/BACKLOG.md">docs/BACKLOG.md</a> — что сделано, что не проверено, что дальше</li>
+<li><a href="https://github.com/crruton/MAV/blob/main/docs/API.md">docs/API.md</a> — API для приложений</li>
+<li><a href="https://github.com/crruton/MAV/blob/main/docs/DEPLOY.md">docs/DEPLOY.md</a> — развёртывание, настройки, нагрузка</li>
+<li><a href="https://github.com/crruton/MAV/blob/main/docs/ARCHITECTURE.md">docs/ARCHITECTURE.md</a> — как устроено приложение</li>
+<li><a href="https://github.com/crruton/MAV/blob/main/docs/ENGINES.md">docs/ENGINES.md</a> — движки синтеза и их лицензии</li>
+<li><a href="https://github.com/crruton/MAV/blob/main/docs/ROADMAP.md">docs/ROADMAP.md</a> — этапы</li>
+<li><a href="https://github.com/crruton/MAV/blob/main/docs/adr/">docs/adr/</a> — принятые решения</li>
+<li><a href="https://github.com/crruton/MAV/blob/main/THIRD-PARTY.md">THIRD-PARTY.md</a> — лицензии кода, весов и политика запретов</li>
+<li><a href="https://github.com/crruton/MAV/blob/main/openspec/changes/">openspec/changes/</a> — предложения изменений, проекты, задачи</li>
+</ul>
+<h2 id="_11">Лицензия</h2>
+<p>Код — MIT, см. <a href="https://github.com/crruton/MAV/blob/main/LICENSE">LICENSE</a>. Веса моделей не покрыты MIT.</p>
+</main>
+<footer>Другие проекты: <a href="https://crruton.github.io/MAI/">MAI</a> <a href="https://crruton.github.io/MAN/">MAN</a> <a href="https://crruton.github.io/agentic-runners/">agentic-runners</a> <a href="https://crruton.github.io/ai_eval/">ai_eval</a> <a href="https://crruton.github.io/MAG/">MAG</a> <a href="https://crruton.github.io/MAH/">MAH</a> <a href="https://crruton.github.io/MAS/">MAS</a> <a href="https://crruton.github.io/MCP/">MCP</a> · <a href="https://github.com/crruton">github.com/crruton</a></footer>
+</body>
+</html>
