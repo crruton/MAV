@@ -107,7 +107,7 @@ CATALOG: dict[str, EngineSpec] = {
             _v("Ono_Anna", "Ono Anna", "female", "Игривый женский, японский"),
             _v("Sohee", "Sohee", "female", "Тёплый женский, корейский"),
         ),
-        notes="Первый синтез скачивает веса (~2.5 ГБ). На 8 ГБ ОЗУ возможен нехваток памяти.",
+        notes="Первый синтез скачивает веса (~2.5 ГБ). На 8 ГБ ОЗУ возможна нехватка памяти.",
         urls=("https://github.com/QwenLM/Qwen3-TTS", "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"),
     ),
     "silero": EngineSpec(
