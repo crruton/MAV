@@ -73,6 +73,8 @@ class CatalogBackend(BaseBackend):
         reference: str | None = None,
         reference_text: str | None = None,
     ) -> tuple[np.ndarray, int]:
+        if not self.ready():
+            raise engines.EngineNotReady(self.engine, self._error or "")
         engines.require_consent(self.engine)
         native = engines.native_voice(voice)
         if self.needs_reference and not reference:

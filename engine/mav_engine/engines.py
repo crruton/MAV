@@ -306,6 +306,20 @@ class LicenseConsentError(ValueError):
     """Веса некоммерческие, а согласия пользователя нет."""
 
 
+class EngineNotReady(RuntimeError):
+    """Пакет движка не установлен или не загрузился."""
+
+    def __init__(self, engine_id: str, error: str = "") -> None:
+        item = CATALOG.get(engine_id)
+        title = item.title if item else engine_id
+        hint = install_hint(engine_id) if item else ""
+        message = f"Движок «{title}» не готов. {hint}".strip()
+        if error:
+            message += f" Ошибка: {error}"
+        super().__init__(message)
+        self.engine_id = engine_id
+
+
 def spec(engine_id: str) -> EngineSpec:
     try:
         return CATALOG[engine_id]
@@ -427,6 +441,10 @@ def install_state(engine_id: str) -> dict:
 
 
 def installable(engine_id: str) -> bool:
+    if getattr(sys, "frozen", False):
+        # В собранном приложении нет pip и места под torch: тяжёлые движки
+        # подключаются внешним сервисом (ADR-0017).
+        return False
     item = spec(engine_id)
     return item.kind == "optional" and bool(item.pip_packages or item.package)
 
@@ -437,6 +455,11 @@ def install_hint(engine_id: str) -> str:
         return "Входит в сборку."
     if item.kind == "external":
         return "Укажите MAV_EXTERNAL_URL и голос внешнего сервиса."
+    if getattr(sys, "frozen", False):
+        return (
+            "Собранное приложение не ставит пакеты через pip. Подключите внешний "
+            "сервис (MAV_EXTERNAL_URL) или запустите MAV из исходников."
+        )
     if not installable(engine_id):
         return f"Установите вручную: {item.notes}"
     packages = item.pip_packages or (item.package,)

@@ -106,6 +106,14 @@ export async function showVoices() {
   await hooks.voicesChanged();
   const list = el('div', { class: 'list' });
 
+  const missingLabel = (voice) => {
+    if (voice.installed) return '';
+    if (voice.engine && voice.engine !== 'piper-ru') {
+      return `движок не установлен, ${voice.size_mb} МБ`;
+    }
+    return `не скачан, ${voice.size_mb} МБ`;
+  };
+
   const render = () => {
     list.replaceChildren();
     const groups = [
@@ -122,7 +130,7 @@ export async function showVoices() {
           KIND_LABEL[voice.kind],
           voice.description,
           voice.consent ? `согласие: ${voice.consent.by}` : '',
-          voice.installed ? '' : `не скачан, ${voice.size_mb} МБ`,
+          voice.installed ? '' : missingLabel(voice),
         ].filter(Boolean);
         list.append(
           el('div', { class: 'list-item' }, [
@@ -231,10 +239,13 @@ export async function openEditor(voiceId, onChange = () => {}) {
   const sample = el('textarea', { class: 'textarea small', rows: '2', 'aria-label': 'Текст для прослушивания' });
   sample.value = PREVIEW_TEXT;
   const player = el('audio', { controls: true, hidden: true, class: 'preview-player' });
+  const unavailable = voice.installed === false && Boolean(voice.engine) && voice.engine !== 'piper-ru';
   const listen = el('button', {
     class: 'btn',
     type: 'button',
     text: '▶ Прослушать',
+    disabled: unavailable,
+    title: unavailable ? 'Движок не установлен' : '',
     onclick: async () => {
       listen.disabled = true;
       listen.textContent = 'Синтезирую…';
@@ -269,6 +280,12 @@ export async function openEditor(voiceId, onChange = () => {}) {
     isClone ? check('pitch_match', 'Подстраивать высоту под запись') : null,
     check('normalize', 'Выравнивать громкость'),
     el('div', { class: 'preview' }, [
+      unavailable
+        ? el('p', {
+            class: 'hint-text',
+            text: 'Движок этого голоса не установлен — прослушивание недоступно. Откройте «Движки».',
+          })
+        : null,
       el('span', { class: 'label-text', text: 'Проверка: ударение ставится знаком + перед гласной' }),
       sample,
       el('div', { class: 'row' }, [listen]),

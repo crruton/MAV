@@ -72,6 +72,8 @@ def _run(call):
         return call()
     except VoiceNotFound as exc:
         _fail(404, f"Голос «{exc.args[0]}» не найден. Список — GET /v1/voices.", "voice_not_found")
+    except engines.EngineNotReady as exc:
+        _fail(409, str(exc), "engine_not_ready")
     except voices.ConsentError as exc:
         _fail(403, str(exc), "consent_required")
     except engines.LicenseConsentError as exc:

@@ -100,3 +100,32 @@ def test_install_requires_consent(client):
 def test_unknown_engine_is_404(client):
     assert client.post("/v1/engines/nope/install").status_code == 404
     assert client.get("/v1/engines/nope").status_code == 404
+
+
+def test_unready_engine_speaks_clear_error():
+    from mav_engine.backends._optional import CatalogBackend
+
+    class NotReady(CatalogBackend):
+        engine = "chatterbox"
+
+        def _probe(self):
+            raise ImportError("No module named 'chatterbox'")
+
+    with pytest.raises(engines.EngineNotReady) as error:
+        NotReady().speak("Тест", "chatterbox:default")
+    assert "Chatterbox" in str(error.value)
+    assert "chatterbox-tts" in str(error.value)
+
+
+def test_unready_engine_is_409():
+    from fastapi import HTTPException
+
+    from mav_engine.api_v1 import _run
+
+    def broken():
+        raise engines.EngineNotReady("chatterbox", "нет пакета")
+
+    with pytest.raises(HTTPException) as error:
+        _run(broken)
+    assert error.value.status_code == 409
+    assert error.value.detail["code"] == "engine_not_ready"

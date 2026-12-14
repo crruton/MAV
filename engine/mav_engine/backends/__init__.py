@@ -67,7 +67,9 @@ class _Broken(BaseBackend):
 
     def speak(self, text, voice, speed=1.0, expressiveness=None, rhythm=None,
               reference=None, reference_text=None):
-        raise RuntimeError(self.install_hint())
+        from .. import engines
+
+        raise engines.EngineNotReady(self.name, self.error)
 
 
 def _instance(name: str) -> BaseBackend:
