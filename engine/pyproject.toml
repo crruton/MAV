@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mav-engine"
-version = "0.2.0"
+version = "0.3.0"
 description = "MAV engine — русский синтез речи на CPU"
 requires-python = ">=3.10,<3.13"
 license = { text = "MIT" }
@@ -27,6 +27,20 @@ dependencies = [
 # Без него ударения берутся из словаря и пометок в тексте.
 accent = [
     "ruaccent>=1.0",
+]
+# Необязательные движки (ADR-0016). Ставятся по кнопке из интерфейса.
+qwen = ["qwen-tts>=0.1.1"]
+silero = ["silero"]
+f5 = ["f5-tts"]
+chatterbox = ["chatterbox-tts>=0.1.4"]
+omnivoice = ["omnivoice>=0.2.1"]
+# Всё сразу. На 8 ГБ ОЗУ одновременно не помещается.
+all-engines = [
+    "qwen-tts>=0.1.1",
+    "silero",
+    "f5-tts",
+    "chatterbox-tts>=0.1.4",
+    "omnivoice>=0.2.1",
 ]
 dev = [
     "pytest>=8.0",

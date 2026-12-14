@@ -19,14 +19,19 @@ class Voice:
     name: str
     gender: str
     description: str = ""
+    engine: str = ""
 
 
 class BaseBackend(ABC):
     name: str = "base"
+    # id движка в каталоге engines.py. У piper — piper-ru.
+    engine: str = "base"
     # Подстройка под запись голоса доступна, если бэкенд может говорить
     # встроенными голосами: тон и тембр подгоняет synthesis.py.
     supports_cloning: bool = True
     cloning_method: str = "voice-match"
+    # Нужна ли запись-образец для синтеза (F5, Chatterbox, CosyVoice).
+    needs_reference: bool = False
     # Значения параметров модели по умолчанию.
     default_expressiveness: float = 0.667
     default_rhythm: float = 0.8
@@ -51,6 +56,12 @@ class BaseBackend(ABC):
         """Есть ли модель голоса на диске."""
         return True
 
+    def license(self, voice: str) -> tuple[str, bool]:
+        """Лицензия весов голоса: текст и разрешена ли коммерция."""
+        from .. import engines
+
+        return engines.license_of(self.engine, voice)
+
     @abstractmethod
     def speak(
         self,
@@ -59,10 +70,13 @@ class BaseBackend(ABC):
         speed: float = 1.0,
         expressiveness: float | None = None,
         rhythm: float | None = None,
+        reference: str | None = None,
+        reference_text: str | None = None,
     ) -> tuple[np.ndarray, int]:
         """Произнести фрагмент: моно float32 и частота дискретизации.
 
         В тексте могут быть знак ударения U+0301 и фонемы `[[…]]`.
+        `reference` — путь к записи-образцу для движков клонирования.
         """
 
     def phonemize(self, text: str, voice: str) -> list[str]:

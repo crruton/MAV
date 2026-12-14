@@ -173,8 +173,8 @@ def health() -> dict:
 @app.get("/ready")
 def ready():
     """Готовность: модель голоса по умолчанию есть и загружена."""
-    backend = synthesizer.backend
     voice = synthesizer.default_voice()
+    backend = synthesizer.backend_for(voice)
     problems = []
     if not backend.ready():
         problems.append(backend.install_hint())
@@ -204,8 +204,8 @@ def startup() -> None:
 
     def warm() -> None:
         try:
-            backend = synthesizer.backend
             voice = synthesizer.default_voice()
+            backend = synthesizer.backend_for(voice)
             if backend.installed(voice):
                 backend.preload(voice)
                 synthesizer.base_f0(voice)
@@ -275,7 +275,7 @@ def tts(req: TtsRequest, principal: auth.Principal = Depends(admin)) -> dict:
         "url": f"/audio/{job_id}",
         "duration_sec": round(result.duration_sec, 3),
         "sample_rate": result.rate,
-        "backend": synthesizer.backend.name,
+        "backend": synthesizer.backend_for(voice.base).name,
         "voice": voice.voice_id,
         "voice_name": voice.name,
         "base_voice": voice.base,

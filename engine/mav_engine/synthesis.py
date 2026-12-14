@@ -23,8 +23,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import __version__, audio, dictionary, metrics, models, ssml, voice_match, voices
-from .backends import BaseBackend, get_backend
+from . import __version__, audio, dictionary, engines, metrics, models, ssml, voice_match, voices
+from .backends import BaseBackend, all_voices, get_backend
 from .config import settings
 from .text.pipeline import prepare
 
@@ -63,6 +63,9 @@ class Resolved:
     stamp: str = ""
     license: str = ""
     commercial: bool = True
+    engine: str = engines.DEFAULT_ENGINE
+    reference_path: str | None = None
+    reference_text: str | None = None
     extra: dict = field(default_factory=dict)
 
 
@@ -127,10 +130,22 @@ class Synthesizer:
     def backend(self) -> BaseBackend:
         return get_backend(settings.default_backend)
 
+    def backend_for(self, voice_id: str) -> BaseBackend:
+        """Бэкенд по id голоса. Префикс `qwen3:` и подобные задают движок."""
+        if settings.default_backend == "stub":
+            return get_backend("stub")
+        return get_backend(engines.engine_of_voice(voice_id))
+
     # --- голоса ------------------------------------------------------------
 
+    def _voice_catalog(self):
+        """Голоса для выбора. Заглушка в тестах подменяет весь каталог."""
+        if settings.default_backend == "stub":
+            return get_backend("stub").voices()
+        return all_voices()
+
     def builtin_ids(self) -> list[str]:
-        return [v.id for v in self.backend.voices()]
+        return [v.id for v in self._voice_catalog()]
 
     def default_voice(self) -> str:
         ids = self.builtin_ids()
@@ -141,11 +156,12 @@ class Synthesizer:
         return ids[0]
 
     def list_voices(self) -> list[dict]:
-        backend = self.backend
         out = []
-        for voice in backend.voices():
-            license_name, commercial = voices.license_of(voice.id)
+        for voice in self._voice_catalog():
+            backend = self.backend_for(voice.id)
+            license_name, commercial = engines.license_of(voice.engine or engines.engine_of_voice(voice.id), voice.id)
             spec = models.CATALOG.get(voice.id)
+            engine_spec = engines.CATALOG.get(voice.engine or engines.engine_of_voice(voice.id))
             out.append({
                 "id": voice.id,
                 "name": voice.name,
@@ -153,8 +169,9 @@ class Synthesizer:
                 "gender": voice.gender,
                 "description": voice.description,
                 "language": "ru",
+                "engine": voice.engine or engines.engine_of_voice(voice.id),
                 "installed": backend.installed(voice.id),
-                "size_mb": spec.size_mb if spec else 0,
+                "size_mb": spec.size_mb if spec else (engine_spec.size_mb if engine_spec else 0),
                 "license": license_name,
                 "commercial": commercial,
                 "settings": voices.builtin_settings(voice.id).model_dump(),
@@ -169,6 +186,7 @@ class Synthesizer:
                 "gender": "",
                 "description": "Подстройка под запись" if profile["kind"] == "clone" else "Пресет",
                 "language": "ru",
+                "engine": engines.engine_of_voice(base) if base != "auto" else engines.DEFAULT_ENGINE,
                 "installed": True,
                 "size_mb": 0,
                 "license": license_name,
@@ -179,14 +197,15 @@ class Synthesizer:
 
     def base_f0(self, voice: str) -> float:
         """Основной тон встроенного голоса. Измеряется один раз."""
-        cache = settings.model_dir / f"voice-f0-{self.backend.name}.json"
+        backend = self.backend_for(voice)
+        cache = settings.model_dir / f"voice-f0-{backend.name}.json"
         with self._f0_lock:
             try:
                 known = json.loads(cache.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 known = {}
             if voice not in known:
-                sound, rate = self.backend.speak(CALIBRATION, voice)
+                sound, rate = backend.speak(CALIBRATION, voice)
                 known[voice] = voice_match.median_f0(sound, rate)
                 try:
                     cache.write_text(json.dumps(known), encoding="utf-8")
@@ -195,7 +214,6 @@ class Synthesizer:
             return float(known[voice])
 
     def resolve(self, voice_id: str) -> Resolved:
-        backend = self.backend
         ids = self.builtin_ids()
         if voice_id in voices.OPENAI_VOICES or voice_id in ("", "default"):
             voice_id = self.default_voice()
@@ -203,13 +221,15 @@ class Synthesizer:
         if not voices.is_custom(voice_id):
             if voice_id not in ids:
                 raise VoiceNotFound(voice_id)
+            engine_id = engines.engine_of_voice(voice_id)
+            backend = self.backend_for(voice_id)
             name = next(v.name for v in backend.voices() if v.id == voice_id)
             voice_settings = voices.builtin_settings(voice_id)
-            license_name, commercial = voices.license_of(voice_id)
+            license_name, commercial = engines.license_of(engine_id, voice_id)
             return Resolved(
                 voice_id=voice_id, name=name, base=voice_id, settings=voice_settings,
                 ratio=_ratio(voice_settings.pitch), stamp=voice_settings.model_dump_json(),
-                license=license_name, commercial=commercial,
+                license=license_name, commercial=commercial, engine=engine_id,
             )
 
         try:
@@ -226,8 +246,12 @@ class Synthesizer:
         )
         if profile["kind"] == "clone":
             reference = profile["reference"]
-            candidates = [v for v in ids if backend.installed(v)] or ids
+            folder = voices._folder(profile["id"])
+            resolved.reference_path = str(folder / "reference.wav")
             if resolved.base == "auto" or resolved.base not in ids:
+                # Подстройка по тону — только для движков без готового клона.
+                bundled = [v for v in ids if engines.engine_of_voice(v) == engines.DEFAULT_ENGINE]
+                candidates = [v for v in bundled if self.backend_for(v).installed(v)] or bundled
                 bases = {v: self.base_f0(v) for v in candidates} if reference.get("f0") else {}
                 resolved.base = (
                     voice_match.pick_base(reference["f0"], bases) if bases else candidates[0]
@@ -243,6 +267,7 @@ class Synthesizer:
             if resolved.base not in ids:
                 raise VoiceNotFound(resolved.base)
             resolved.ratio = _ratio(voice_settings.pitch)
+        resolved.engine = engines.engine_of_voice(resolved.base)
         resolved.license, resolved.commercial = voices.license_of(resolved.base)
         return resolved
 
@@ -269,10 +294,13 @@ class Synthesizer:
 
     def _say(self, voice: Resolved, segment: str, rate_mul: float) -> tuple[np.ndarray, int]:
         s = voice.settings
+        backend = self.backend_for(voice.base)
         # Пересчёт частоты укорачивает звук в ratio раз: говорим медленнее.
         speed = float(np.clip(s.speed * rate_mul, 0.25, 4.0)) / voice.ratio
-        sound, rate = self.backend.speak(
-            segment, voice.base, speed=speed, expressiveness=s.expressiveness, rhythm=s.rhythm
+        sound, rate = backend.speak(
+            segment, voice.base, speed=speed, expressiveness=s.expressiveness, rhythm=s.rhythm,
+            reference=voice.reference_path if backend.needs_reference else None,
+            reference_text=voice.reference_text if backend.needs_reference else None,
         )
         return voice_match.resample(sound, voice.ratio), rate
 
@@ -287,7 +315,7 @@ class Synthesizer:
         return audio.limit(audio.gain(sound, s.volume_db))
 
     def _chunks(self, voice: Resolved, steps) -> Iterator[tuple[np.ndarray, int]]:
-        rate = self.backend.sample_rate(voice.base)
+        rate = self.backend_for(voice.base).sample_rate(voice.base)
         said = False
         for kind, value in steps:
             if kind == "pause":
@@ -308,7 +336,7 @@ class Synthesizer:
         if not any(kind == "say" for kind, _ in steps):
             raise ValueError("В тексте нечего озвучивать.")
         with self.gate.slot():
-            parts, rate = [], self.backend.sample_rate(voice.base)
+            parts, rate = [], self.backend_for(voice.base).sample_rate(voice.base)
             for sound, rate in self._chunks(voice, steps):
                 parts.append(sound)
             sound = np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
@@ -328,7 +356,7 @@ class Synthesizer:
         steps, _ = self.plan(text, (voice.voice_id, voice.base))
         if not any(kind == "say" for kind, _ in steps):
             raise ValueError("В тексте нечего озвучивать.")
-        rate = self.backend.sample_rate(voice.base)
+        rate = self.backend_for(voice.base).sample_rate(voice.base)
 
         def generate():
             started = time.perf_counter()
@@ -368,9 +396,10 @@ class Synthesizer:
     ) -> tuple[bytes, Resolved, float, bool]:
         """Готовый файл. Повтор того же запроса берётся из кэша."""
         voice = self._with_overrides(self.resolve(voice_id), overrides)
+        backend_name = self.backend_for(voice.base).name
         key = hashlib.sha256(
             json.dumps(
-                [__version__, self.backend.name, voice.voice_id, voice.stamp,
+                [__version__, backend_name, voice.base, voice.voice_id, voice.stamp,
                  dictionary.version(), fmt, text],
                 ensure_ascii=False,
             ).encode()
@@ -405,9 +434,10 @@ class Synthesizer:
         voice = self.resolve(voice_id)
         steps, _ = self.plan(text, (voice.voice_id, voice.base))
         out = []
+        backend = self.backend_for(voice.base)
         for kind, value in steps:
             if kind == "say":
-                out.extend(self.backend.phonemize(value[0], voice.base))
+                out.extend(backend.phonemize(value[0], voice.base))
         return out
 
 

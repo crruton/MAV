@@ -1,106 +1,118 @@
 # Движки синтеза речи
 
-Дата актуальности: 2026-11-17.
+Дата актуальности: 2026-12-13.
 
-## Требования проекта
+## Как устроено
 
-1. Русский язык как единственный целевой.
-2. Работа на CPU без GPU.
-3. ОЗУ не более 4 ГБ на процесс синтеза.
-4. Лицензия весов разрешает коммерческое использование.
-5. Корректные ударения.
+В сборку входит только `piper-ru`: он работает сразу, без torch и без сети.
+Остальные движки ставятся по кнопке в `~/.mav`, лениво и по одному.
 
-## Выбранный движок: piper-ru
+| Понятие | Значение |
+|---|---|
+| `bundled` | входит в установщик |
+| `optional` | ставится из интерфейса, веса скачиваются при первом синтезе |
+| `external` | внешний сервис с OpenAI-совместимым API |
+| `unverified` | каталог знает о движке, но локальный запуск не подтверждён |
 
-Решения — [ADR-0010](adr/0010-piper-ru-and-voice-match.md) (выбор голосов) и
-[ADR-0012](adr/0012-piper-tts-phoneme-control.md) (запуск через piper-tts).
-Голоса Piper (VITS), без torch.
+Голос задаёт движок префиксом: `qwen3:Vivian`, `silero:baya`,
+`chatterbox:default`. Голоса Piper остаются без префикса. Решения —
+[ADR-0016](adr/0016-on-demand-engines.md) и
+[ADR-0017](adr/0017-noncommercial-weights-and-external.md).
 
-С 17.11.2026 модель запускается через piper-tts и onnxruntime, а не
-sherpa-onnx: так доступны фонемы и ударения. На голосе «Денис» RTF 0.03
-вместо 0.066. Таблица ниже — замер через sherpa-onnx 15.11.2026; соотношение
-голосов то же.
+## Каталог
 
-Замер 15.11.2026 на нашей машине: Linux x64, 4 ядра, 2 потока.
+| Движок | Пакет | Вес | CPU | Русский | Клон | Лицензия весов | Коммерция |
+|---|---|---|---|---|---|---|---|
+| **piper-ru** | piper-tts | 64 МБ | да | да | подстройка | CC0 / по голосу | да |
+| **Qwen3-TTS 0.6B** | `qwen-tts` | 2.5 ГБ | да, медленно | да | нет (CustomVoice) | Apache-2.0 | да |
+| **Silero v5.6** | `silero` | 145 МБ | да | да | нет | CC BY-NC 4.0 | **нет** |
+| **F5-TTS RU** | `f5-tts` | 1.4 ГБ | очень медленно | да | да | CC BY-NC 4.0 | **нет** |
+| **Chatterbox V3** | `chatterbox-tts` | 3.2 ГБ | да, медленно | да | да | MIT | да |
+| **CosyVoice 3** | вручную | 2.2 ГБ | не проверено | да | да | Apache-2.0 | да |
+| **OmniVoice** | `omnivoice` | 3.3 ГБ | не проверено | да | да | CC BY-NC 4.0 | **нет** |
+| **MOSS-TTS-Nano** | вручную | 710 МБ | да | да | да | Apache-2.0 | да |
+| **ESpeech-TTS** | `f5-tts` | 2.7 ГБ | очень медленно | да | да | Apache-2.0 | да |
+| **OGG TTS** | вручную | 3.0 ГБ | не проверено | да | да | Fish Audio Community | **нет** |
+| **Voxtral TTS** | vllm-omni | 4B | нет | **нет** | адаптация | CC BY-NC 4.0 | **нет** |
 
-| Голос | Размер | Загрузка | RTF | Память процесса | Лицензия набора данных |
-|---|---|---|---|---|---|
-| Денис | 64 МБ | 0.8 с | 0.066 | 232 МБ | CC0 |
-| Дмитрий | 64 МБ | 0.7 с | 0.069 | 298 МБ | CC0 |
-| Ирина | 64 МБ | 2.8 с | 0.060 | 247 МБ | не указана |
-| Руслан | 64 МБ | 3.1 с | 0.055 | 312 МБ | CC BY-NC-SA 4.0 |
+Внешний сервис (`external`) подключает любую из моделей через
+`MAV_EXTERNAL_URL`, если она уже поднята отдельно.
 
-Основной тон: Денис 144 Гц, Дмитрий 178 Гц, Ирина 182 Гц, Руслан 132 Гц. Частота дискретизации 22,05 кГц.
+## Установка
 
-Ограничения:
+Из интерфейса: «Движки» → «Установить». Для некоммерческих весов сначала
+нужно принять условия и указать имя.
 
-- Четыре голоса, один женский. «Ирина» и «Руслан» не для коммерческого
-  использования и не входят в сборку ([ADR-0011](adr/0011-all-piper-voices.md)).
-- Ударения по умолчанию ставит словарь espeak-ng. Пользователь меняет их
-  знаком «+», словарём или фонемами (ADR-0012).
-- Качество «medium»: речь разборчивая, но слышно, что синтетическая.
-  На слух не оценивалось, проверено распознаванием.
+Из исходников то же самое руками:
 
-## Сравнение
+```powershell
+cd engine
+.\.venv\Scripts\python.exe -m pip install qwen-tts
+.\.venv\Scripts\python.exe -m pip install chatterbox-tts
+.\.venv\Scripts\python.exe -m pip install "f5-tts"
+.\.venv\Scripts\python.exe -m pip install silero
+.\.venv\Scripts\python.exe -m pip install omnivoice
+```
 
-Данные о моделях ниже собраны из карточек 14.11.2026 и, кроме Piper,
-**на нашей машине не проверены**.
+CosyVoice, MOSS-TTS-Nano и OGG TTS ставятся из репозиториев:
 
-| Модель | Лицензия | Размер | CPU | Русский | Клонирование | Вывод |
-|---|---|---|---|---|---|---|
-| **Piper ru_RU denis, dmitri** | набор данных CC0 | 64 МБ | RTF 0.07, 230–300 МБ | 2 голоса | подстройка | **выбран** |
-| Piper ru_RU irina | не указана | 64 МБ | RTF 0.06, 247 МБ | 1 голос | подстройка | по выбору пользователя |
-| Piper ru_RU ruslan | **CC BY-NC-SA** | 64 МБ | RTF 0.055, 312 МБ | 1 голос | подстройка | по выбору пользователя, некоммерчески |
-| zaakirio/kokoro-ru | openrail | 82M, 327 МБ | RTF 0.102, пик 2.39 ГБ по карточке | 3 голоса | нет | запасной, не запускался |
-| alphacep/vosk-tts | Apache-2.0 | ~60 МБ | да | 5 голосов | нет | резерв |
-| utrobinmv/tts_ru_free_hf_vits | Apache-2.0 | ~70 МБ | да | много голосов | нет | резерв |
-| Andreevai/f5-tts-russian-emotional | MIT | 350M | тяжело | да | да | позже |
-| ALEKAS/VoxCPM-0.5B-Russian | Apache-2.0 | 0.5B | тяжело | да | да | позже |
-| snakers4/silero-models | **CC BY-NC 4.0** | — | да | да | нет | **запрещён** |
-| facebook/mms-tts-rus | **CC BY-NC 4.0** | — | да | да | нет | **запрещён** |
-| Misha24-10/F5-TTS_RUSSIAN | **CC BY-NC 4.0** | — | нет | да | да | **запрещён** |
-| k2-fsa/OmniVoice (VoiceStudio) | Apache-2.0 код, **CC BY-NC веса** | — | нет | да | да | **запрещён** |
+```powershell
+git clone https://github.com/FunAudioLLM/CosyVoice "$HOME\.mav\engines\CosyVoice"
+git clone https://github.com/OpenMOSS/MOSS-TTS-Nano "$HOME\.mav\engines\MOSS-TTS-Nano"
+git clone https://github.com/FashionFlora/ogg-tts "$HOME\.mav\engines\ogg-tts"
+```
 
-## Свой голос
+Веса скачиваются в `~/.mav/hf` при первом синтезе. Собранное приложение
+(PyInstaller) не ставит пакеты через pip: для него остаётся внешний сервис.
 
-Подстройка высоты и окраски встроенного голоса под запись
-(`engine/mav_engine/voice_match.py`). Это не нейросетевой клон.
+## Внешний сервис
 
-| Запись | Основной тон записи | Основной тон результата |
-|---|---|---|
-| Дмитрий как есть | 179 Гц | 181 Гц |
-| Выше на 30% | 232 Гц | 237 Гц |
-| Ниже на 20% | 143 Гц | 138 Гц |
-| Выше на 70% | 302 Гц | 251 Гц (предел сдвига 1.4) |
+```powershell
+$env:MAV_EXTERNAL_URL = "http://127.0.0.1:8000"
+$env:MAV_EXTERNAL_MODEL = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+$env:MAV_EXTERNAL_VOICES = "Vivian,Serena"
+$env:MAV_EXTERNAL_KEY = ""
+```
 
-Нейросетевое клонирование требует модели от 350M параметров и torch.
-Кандидаты — F5-TTS и VoxCPM из таблицы выше. Задача B6 в
-[бэклоге](BACKLOG.md).
+MAV шлёт `POST {MAV_EXTERNAL_URL}/v1/audio/speech` с полями `model`, `input`,
+`voice`, `response_format=wav`, `speed`. Ответ — WAV или MP3.
+
+## Проверено и не проверено
+
+Проверено по официальной документации и коду (декабрь 2026): имена пакетов,
+классы, сигнатуры вызова, языковые коды, лицензии.
+
+Не проверено на машине проекта:
+
+- скорость и качество каждого тяжёлого движка;
+- работа на CPU у CosyVoice, OmniVoice и OGG TTS;
+- точные флаги CLI у MOSS-TTS-Nano;
+- качество русского у Qwen3-TTS (язык заявлен, спикеры китайские и английские).
 
 ## Русская специфика
 
-Русский синтез ломается на трёх вещах, и все три решаются до модели:
-
 | Проблема | Пример | Решение |
 |---|---|---|
-| Омографы | за́мок / замо́к | знак «+» в тексте, словарь, RUAccent (необязательно) |
+| Омографы | за́мок / замо́к | «+» в тексте, словарь, RUAccent (необязательно) |
 | Числа и род | 1 книга / 2 книги / 5 книг | нормализатор с согласованием |
 | Сокращения | т.д., руб., г. | словарь раскрытия |
 | Буква ё | все / всё | восстановление по словарю и контексту |
 | Латиница | OpenAI, XIX век | кириллицей по правилам, ADR-0015 |
 
-## Что не проверено
-
-- Качество речи на слух.
-- Скорость на Windows и на слабом процессоре (Ryzen 5 3500U).
-- Тексты длиннее 5000 символов.
-- Запасной движок `kokoro-ru`.
+Знак ударения U+0301 перед синтезом убирается: тяжёлые модели ставят
+ударения сами. Silero получает «+» перед ударной гласной.
 
 ## Ссылки
 
-- https://github.com/OHF-Voice/piper1-gpl (piper-tts)
-- https://github.com/k2-fsa/sherpa-onnx (архивы моделей)
-- https://huggingface.co/zaakirio/kokoro-ru
-- https://github.com/Den4ikAI/ruaccent
-- https://github.com/alphacep/vosk-tts
-- https://huggingface.co/Andreevai/f5-tts-russian-emotional
+- https://github.com/OHF-Voice/piper1-gpl
+- https://github.com/QwenLM/Qwen3-TTS
+- https://github.com/snakers4/silero-models
+- https://github.com/SWivid/F5-TTS
+- https://huggingface.co/Misha24-10/F5-TTS_RUSSIAN
+- https://github.com/resemble-ai/chatterbox
+- https://github.com/FunAudioLLM/CosyVoice
+- https://github.com/k2-fsa/OmniVoice
+- https://github.com/OpenMOSS/MOSS-TTS-Nano
+- https://huggingface.co/ESpeech/ESpeech-TTS-1_RL-V2
+- https://github.com/FashionFlora/ogg-tts
+- https://huggingface.co/mistralai/Voxtral-4B-TTS-2603

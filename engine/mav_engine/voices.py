@@ -25,7 +25,7 @@ import uuid
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import audio, models, store, voice_match
+from . import audio, store, voice_match
 from .config import settings
 
 CUSTOM_PREFIX = "custom:"
@@ -355,5 +355,8 @@ def public(profile: dict) -> dict:
 
 
 def license_of(voice: str) -> tuple[str, bool]:
-    spec = models.CATALOG.get(voice)
-    return (spec.license, spec.commercial) if spec else ("", True)
+    from . import engines
+
+    if not voice or voice == "auto":
+        return "", True
+    return engines.license_of(engines.engine_of_voice(voice), voice)

@@ -19,6 +19,7 @@ _FREQ = {"sveta": 220.0, "dima": 140.0}
 
 class StubBackend(BaseBackend):
     name = "stub"
+    engine = "stub"
 
     def ready(self) -> bool:
         return True
@@ -35,7 +36,10 @@ class StubBackend(BaseBackend):
     def sample_rate(self, voice):
         return SAMPLE_RATE
 
-    def speak(self, text, voice, speed=1.0, expressiveness=None, rhythm=None):
+    def speak(
+        self, text, voice, speed=1.0, expressiveness=None, rhythm=None,
+        reference=None, reference_text=None,
+    ):
         if voice not in _FREQ:
             raise ValueError(f"Неизвестный голос «{voice}». Доступны: {', '.join(_FREQ)}")
         letters = len(re.sub(r"\[\[.*?\]\]|[\ś]", "x", text))

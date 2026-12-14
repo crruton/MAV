@@ -31,7 +31,8 @@ win:
       arch: [x64]
     - target: portable
       arch: [x64]
-  artifactName: ${productName}-${version}-${arch}.${ext}
+  # Как у MAS: понятное имя установщика MAV-0.3.0-setup.exe.
+  artifactName: MAV-${version}-setup.${ext}
 
 nsis:
   oneClick: false

@@ -78,6 +78,19 @@ class Settings:
         default_factory=lambda: os.environ.get("MAV_METRICS_PUBLIC", "0") == "1"
     )
     log_format: str = field(default_factory=lambda: os.environ.get("MAV_LOG_FORMAT", "json"))
+    # Внешний TTS-сервис, совместимый с OpenAI /v1/audio/speech (ADR-0017).
+    # Нужен, когда тяжёлую модель нельзя поставить рядом с движком.
+    external_url: str = field(default_factory=lambda: os.environ.get("MAV_EXTERNAL_URL", "").rstrip("/"))
+    external_model: str = field(default_factory=lambda: os.environ.get("MAV_EXTERNAL_MODEL", "tts-1"))
+    external_voices: tuple[str, ...] = field(
+        default_factory=lambda: tuple(
+            v.strip() for v in os.environ.get("MAV_EXTERNAL_VOICES", "default").split(",") if v.strip()
+        )
+    )
+    external_key: str = field(default_factory=lambda: os.environ.get("MAV_EXTERNAL_KEY", ""))
+    external_timeout: int = field(
+        default_factory=lambda: _int("MAV_EXTERNAL_TIMEOUT", 120, 5, 1800)
+    )
 
     @property
     def output_dir(self) -> Path:
@@ -99,11 +112,33 @@ class Settings:
     def journal_path(self) -> Path:
         return self.data_dir / "clone-journal.jsonl"
 
+    @property
+    def engines_dir(self) -> Path:
+        return self.data_dir / "engines"
+
+    @property
+    def engine_state_path(self) -> Path:
+        return self.engines_dir / "state.json"
+
+    @property
+    def consent_path(self) -> Path:
+        return self.data_dir / "noncommercial-consent.json"
+
+    @property
+    def hf_dir(self) -> Path:
+        return self.data_dir / "hf"
+
     def __post_init__(self) -> None:
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.voices_dir.mkdir(parents=True, exist_ok=True)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.model_dir.mkdir(parents=True, exist_ok=True)
+        self.engines_dir.mkdir(parents=True, exist_ok=True)
+        self.hf_dir.mkdir(parents=True, exist_ok=True)
+        # Веса тяжёлых движков качаются в папку данных, а не в профиль целиком.
+        # Переменную нужно задать до импорта transformers/huggingface_hub.
+        os.environ.setdefault("HF_HOME", str(self.hf_dir))
+        os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 
 
 settings = Settings()

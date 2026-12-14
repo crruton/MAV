@@ -30,6 +30,7 @@ _LEAD = re.compile(r"^[\s.,!?;:…—–-]*")
 
 class PiperRuBackend(BaseBackend):
     name = "piper-ru"
+    engine = "piper-ru"
 
     def __init__(self) -> None:
         self._voices: dict[str, object] = {}
@@ -51,7 +52,7 @@ class PiperRuBackend(BaseBackend):
 
     def voices(self) -> list[Voice]:
         return [
-            Voice(spec.voice, spec.name, spec.gender, spec.description)
+            Voice(spec.voice, spec.name, spec.gender, spec.description, engine=self.engine)
             for spec in models.CATALOG.values()
         ]
 
@@ -148,7 +149,10 @@ class PiperRuBackend(BaseBackend):
 
     # --- синтез ------------------------------------------------------------
 
-    def speak(self, text, voice, speed=1.0, expressiveness=None, rhythm=None):
+    def speak(
+        self, text, voice, speed=1.0, expressiveness=None, rhythm=None,
+        reference=None, reference_text=None,
+    ):
         from piper import SynthesisConfig
 
         piper_voice = self._voice(voice)

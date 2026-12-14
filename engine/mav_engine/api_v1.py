@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import audio, auth, dictionary, models, ssml, voices
+from . import audio, auth, dictionary, engines, models, ssml, voices
 from .synthesis import Busy, VoiceNotFound, synthesizer
 
 router = APIRouter(prefix="/v1")
@@ -73,6 +73,8 @@ def _run(call):
     except VoiceNotFound as exc:
         _fail(404, f"Голос «{exc.args[0]}» не найден. Список — GET /v1/voices.", "voice_not_found")
     except voices.ConsentError as exc:
+        _fail(403, str(exc), "consent_required")
+    except engines.LicenseConsentError as exc:
         _fail(403, str(exc), "consent_required")
     except models.ModelMissing as exc:
         _fail(409, str(exc), "model_missing")
@@ -342,6 +344,89 @@ def download_voice_model(voice: str, _: auth.Principal = Depends(auth.require("v
     except KeyError:
         _fail(404, "Голос не найден.", "voice_not_found")
     return {"data": models.status()}
+
+
+# --- движки синтеза --------------------------------------------------------
+
+
+class ConsentsBody(BaseModel):
+    accepted: bool = False
+    by: str = Field("", max_length=120, description="Кто принимает условия лицензии")
+
+
+def _engines_payload() -> list[dict]:
+    from . import engines
+    from .backends import engine_status
+
+    ready = {item["id"]: item for item in engine_status()}
+    out = engines.public_status()
+    for item in out:
+        status = ready.get(item["id"], {})
+        item["ready"] = bool(status.get("ready"))
+        item["status_hint"] = status.get("hint", "")
+    return out
+
+
+@router.get("/engines")
+def list_engines(_: auth.Principal = Depends(auth.require("tts"))) -> dict:
+    return {"data": _engines_payload()}
+
+
+@router.get("/engines/{engine_id}")
+def get_engine(engine_id: str, _: auth.Principal = Depends(auth.require("tts"))) -> dict:
+    for item in _engines_payload():
+        if item["id"] == engine_id:
+            return item
+    _fail(404, f"Движок «{engine_id}» не найден.", "engine_not_found")
+
+
+@router.post("/engines/{engine_id}/consent")
+def engine_consent(
+    engine_id: str,
+    body: ConsentsBody,
+    _: auth.Principal = Depends(auth.require("admin")),
+) -> dict:
+    from . import engines
+
+    try:
+        engines.spec(engine_id)
+    except ValueError:
+        _fail(404, f"Движок «{engine_id}» не найден.", "engine_not_found")
+    try:
+        record = engines.grant_consent(engine_id, body.by, body.accepted)
+    except ValueError as exc:
+        _fail(400, str(exc), "invalid_consent")
+    return {"consent": record}
+
+
+@router.post("/engines/{engine_id}/install")
+def install_engine(engine_id: str, _: auth.Principal = Depends(auth.require("admin"))) -> dict:
+    from . import engines
+
+    try:
+        engines.spec(engine_id)
+    except ValueError:
+        _fail(404, f"Движок «{engine_id}» не найден.", "engine_not_found")
+    try:
+        state = engines.start_install(engine_id)
+    except engines.LicenseConsentError as exc:
+        _fail(403, str(exc), "consent_required")
+    except ValueError as exc:
+        _fail(400, str(exc), "not_installable")
+    return {"state": state}
+
+
+@router.get("/engines/{engine_id}/install")
+def engine_install_state(
+    engine_id: str, _: auth.Principal = Depends(auth.require("tts"))
+) -> dict:
+    from . import engines
+
+    try:
+        engines.spec(engine_id)
+    except ValueError:
+        _fail(404, f"Движок «{engine_id}» не найден.", "engine_not_found")
+    return {"state": engines.install_state(engine_id)}
 
 
 # --- словарь ---------------------------------------------------------------

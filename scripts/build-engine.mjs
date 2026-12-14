@@ -1,12 +1,14 @@
 /**
- * Сборка движка в самостоятельный исполняемый файл (PyInstaller).
+ * Сборка движка в самостоятельную папку (PyInstaller).
  *
  * Результат: build/engine/mav-engine/ — папка с mav-engine(.exe) и интерфейсом
  * внутри. electron-builder кладёт её в resources/engine, и приложению не нужен
  * Python на компьютере пользователя (ADR-0008).
  *
  * В сборку входят движок piper-ru (piper-tts, onnxruntime) и голос «Денис».
- * Torch не нужен. Пакет `ruaccent` добавляется, если стоит в окружении.
+ * Тяжёлые движки не входят: они ставятся по требованию (ADR-0016).
+ * Сборка идёт через engine/mav-engine.spec: там фикс CRT-библиотек, без
+ * которого onnxruntime падает с 0xC0000005.
  *
  * Запуск: npm.cmd run build:engine
  * Нужен пакет pyinstaller: pip install pyinstaller
@@ -20,10 +22,8 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'build', 'engine');
 const WORK = path.join(ROOT, 'build', 'pyinstaller');
+const SPEC = path.join(ROOT, 'engine', 'mav-engine.spec');
 const TIMEOUT_MS = 30 * 60 * 1000;
-
-// PyInstaller разделяет источник и назначение: «;» на Windows, «:» иначе.
-const sep = process.platform === 'win32' ? ';' : ':';
 
 // Голос по умолчанию кладётся в сборку: приложение говорит сразу после
 // установки, без интернета. Остальные голоса докачиваются из интерфейса.
@@ -58,39 +58,24 @@ if (!fs.existsSync(path.join(MODELS, VOICE, 'tokens.txt'))) {
   }
 }
 
-// Необязательные пакеты добавляются, только если они установлены.
-const optional = ['ruaccent'];
-const probe = py(
-  `import importlib.util as u; print(",".join(m for m in ${JSON.stringify(optional)} if u.find_spec(m)))`,
-);
-const present = (probe.stdout ?? '').trim().split(',').filter(Boolean);
-
 const args = [
   path.join(ROOT, 'scripts', 'py.mjs'),
   '-m', 'PyInstaller',
-  '--noconfirm', '--clean', '--onedir',
-  '--name', 'mav-engine',
+  '--noconfirm', '--clean',
   '--distpath', OUT,
   '--workpath', WORK,
-  '--specpath', WORK,
-  '--paths', path.join(ROOT, 'engine'),
-  '--add-data', `${path.join(ROOT, 'renderer')}${sep}mav_engine/web`,
-  '--add-data', `${path.join(MODELS, VOICE)}${sep}mav_engine/models/${VOICE}`,
-  '--collect-submodules', 'uvicorn',
-  // piper-tts несёт espeak-ng и его данные, onnxruntime — свои библиотеки.
-  '--collect-all', 'piper',
-  '--collect-all', 'onnxruntime',
-  '--collect-submodules', 'cryptography',
-  '--collect-submodules', 'multipart',
-  '--collect-submodules', 'python_multipart',
-  '--collect-data', '_soundfile_data',
-  ...present.flatMap((name) => ['--collect-all', name]),
-  path.join(ROOT, 'engine', 'run_engine.py'),
+  SPEC,
 ];
 
-console.log(`Сборка движка. Дополнительные пакеты: ${present.join(', ') || 'нет'}`);
+console.log('Сборка движка через mav-engine.spec');
 fs.rmSync(OUT, { recursive: true, force: true });
-const result = spawnSync(process.execPath, args, { cwd: ROOT, stdio: 'inherit', timeout: TIMEOUT_MS });
+const result = spawnSync(process.execPath, args, {
+  cwd: ROOT,
+  stdio: 'inherit',
+  timeout: TIMEOUT_MS,
+  // Спецификация читает папку с моделями от корня репозитория.
+  env: { ...process.env, MAV_BUILD_MODELS: MODELS },
+});
 if (result.status !== 0) {
   console.error('Сборка движка не удалась.');
   process.exit(result.status ?? 1);

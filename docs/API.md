@@ -311,6 +311,21 @@ curl -X POST http://127.0.0.1:3900/v1/voices/clone \
 
 Если голос не скачан, озвучка отвечает 409 с кодом `model_missing`.
 
+### Движки
+
+| Маршрут | Действие |
+|---|---|
+| `GET /v1/engines` | каталог: лицензии, размер, готовность, состояние установки |
+| `GET /v1/engines/{id}` | один движок |
+| `POST /v1/engines/{id}/consent` | принять условия некоммерческой лицензии: `{"accepted": true, "by": "Имя"}` |
+| `POST /v1/engines/{id}/install` | установить пакет в фоне |
+| `GET /v1/engines/{id}/install` | состояние установки: `installing`, `done`, `error`, `log` |
+
+Голос движка содержит префикс: `qwen3:Vivian`, `silero:baya`. Голоса Piper
+идут без префикса. Без согласия установка и синтез некоммерческим движком
+отвечают 403 `consent_required`. Готовность и подсказку дают поля `ready` и
+`status_hint`.
+
 ## Ключи
 
 | Маршрут | Действие |
@@ -339,8 +354,8 @@ curl -X POST http://127.0.0.1:3900/v1/keys \
 |---|---|---|
 | 400 | `invalid`, `ssml_invalid`, `format_unavailable`, `stream_format` | неверный запрос |
 | 401 | — | нет ключа или ключ неверный, отключён |
-| 403 | — / `consent_required` | у ключа нет права; у голоса нет согласия |
-| 404 | `voice_not_found`, `key_not_found` | нет такого |
+| 403 | — / `consent_required` | у ключа нет права; у голоса или движка нет согласия |
+| 404 | `voice_not_found`, `key_not_found`, `engine_not_found` | нет такого |
 | 409 | `model_missing` | модель голоса не скачана |
 | 413 | — | текст длиннее лимита |
 | 422 | `invalid_settings` | неверные настройки голоса |

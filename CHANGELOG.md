@@ -5,8 +5,24 @@
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-14
+
+Первый публичный выпуск: установщик `MAV-0.3.0-setup.exe`, движки по требованию.
+
 ### Added
 
+- Движки синтеза по требованию (ADR-0016, ADR-0017): Qwen3-TTS, Silero v5.6,
+  F5-TTS, Chatterbox V3, ESpeech-TTS, CosyVoice 3, OmniVoice, MOSS-TTS-Nano,
+  OGG TTS. Каталог `mav_engine/engines.py`, ленивые бэкенды, установка
+  по кнопке в `~/.mav`, голоса с префиксом движка.
+- Согласие на некоммерческие веса: имя и подтверждение, запись в
+  `noncommercial-consent.json`, ответ 403 `consent_required` без согласия.
+- Внешний TTS-сервис с OpenAI-совместимым API: `MAV_EXTERNAL_URL`,
+  `MAV_EXTERNAL_MODEL`, `MAV_EXTERNAL_VOICES`, `MAV_EXTERNAL_KEY`. Через него
+  подключаются Voxtral и другие тяжёлые модели.
+- API движков: `GET /v1/engines`, `POST /v1/engines/{id}/consent`,
+  `POST /v1/engines/{id}/install`, `GET /v1/engines/{id}/install`.
+- Окно «Движки»: лицензии, размер, готовность, установка и согласие.
 - Поток opus: один кодер Ogg Opus на весь ответ, страницы уходят после
   каждой фразы.
 - Записи словаря для отдельных голосов: поле `voices`. Запись встроенного
@@ -113,6 +129,8 @@
 - Верхняя панель: «Голоса», «Словарь», «API». Журнал — в окне «Голоса».
 - Ошибки API в формате OpenAI: `{"error": {...}}`, плюс `detail`.
 - Версия 0.2.0.
+- Сборка установщика: `engine/mav-engine.spec` с CRT-фиксом, как в MAS;
+  имя файла `MAV-<версия>-setup.exe`. Версия 0.3.0.
 
 - Бэкенд по умолчанию — `piper-ru`. `kokoro-ru` остался запасным.
 - `sherpa-onnx` — обязательная зависимость движка.

@@ -26,6 +26,7 @@ import {
 } from './core.js';
 import { showConnect } from './connect.js';
 import { showDictionary } from './dictionary.js';
+import { showEngines } from './engines.js';
 import { openEditor, showVoices } from './voices.js';
 
 const native = window.mav ?? null;
@@ -383,7 +384,15 @@ async function synthesize() {
     });
 
   try {
-    if (voice && !voice.installed) await downloadVoice(voiceId, typing);
+    if (voice && !voice.installed) {
+      if (voice.engine && voice.engine !== 'piper-ru') {
+        throw new ApiError(
+          `Движок «${voice.engine}» не установлен. Откройте «Движки» и установите его.`,
+          409,
+        );
+      }
+      await downloadVoice(voiceId, typing);
+    }
     startTicker();
     let item;
     try {
@@ -584,7 +593,7 @@ function setupEvents() {
   $('voice-select').addEventListener('change', savePrefs);
   $('speed-select').addEventListener('change', savePrefs);
 
-  const panels = { voices: showVoices, dictionary: showDictionary, connect: showConnect, settings: showSettings };
+  const panels = { voices: showVoices, engines: showEngines, dictionary: showDictionary, connect: showConnect, settings: showSettings };
   for (const button of document.querySelectorAll('[data-panel]')) {
     button.addEventListener('click', () => panels[button.dataset.panel]());
   }
