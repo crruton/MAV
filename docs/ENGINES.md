@@ -1,6 +1,6 @@
 # Движки синтеза речи
 
-Дата актуальности: 2026-12-14.
+Дата актуальности: 2026-12-15.
 
 ## Как устроено
 
@@ -33,11 +33,11 @@
 | **Silero v5.6** | `silero` | 145 МБ | да | да | нет | CC BY-NC 4.0 | **нет** |
 | **F5-TTS RU** | `f5-tts` | 1.4 ГБ | очень медленно | да | да | CC BY-NC 4.0 | **нет** |
 | **Chatterbox V3** | `chatterbox-tts` | 3.2 ГБ | да, медленно | да | да | MIT | да |
-| **CosyVoice 3** | вручную | 2.2 ГБ | не проверено | да | да | Apache-2.0 | да |
+| **CosyVoice 3** | репозиторий | 2.2 ГБ | не проверено | да | да | Apache-2.0 | да |
 | **OmniVoice** | `omnivoice` | 3.3 ГБ | не проверено | да | да | CC BY-NC 4.0 | **нет** |
-| **MOSS-TTS-Nano** | вручную | 710 МБ | да | да | да | Apache-2.0 | да |
+| **MOSS-TTS-Nano** | репозиторий | 710 МБ | да | да | да | Apache-2.0 | да |
 | **ESpeech-TTS** | `f5-tts` | 2.7 ГБ | очень медленно | да | да | Apache-2.0 | да |
-| **OGG TTS** | вручную | 3.0 ГБ | не проверено | да | да | Fish Audio Community | **нет** |
+| **OGG TTS** | репозиторий | 3.0 ГБ | не проверено | да | да | Fish Audio Community | **нет** |
 | **Voxtral TTS** | vllm-omni | 4B | нет | **нет** | адаптация | CC BY-NC 4.0 | **нет** |
 
 Внешний сервис (`external`) подключает любую из моделей через
@@ -54,10 +54,9 @@
 `<данные>/engines/runtime`, веса — `<данные>/hf`. Папку данных задаёт
 `MAV_DATA_DIR`; в окне Electron это `%APPDATA%\MAV`.
 
-Из исходников то же самое руками:
+Из исходников то же самое руками (из корня репозитория MAV):
 
 ```powershell
-cd engine
 .\.venv\Scripts\python.exe -m pip install qwen-tts
 .\.venv\Scripts\python.exe -m pip install chatterbox-tts
 .\.venv\Scripts\python.exe -m pip install "f5-tts"
@@ -65,20 +64,86 @@ cd engine
 .\.venv\Scripts\python.exe -m pip install omnivoice
 ```
 
-CosyVoice, MOSS-TTS-Nano и OGG TTS ставятся из репозиториев:
-
-```powershell
-git clone https://github.com/FunAudioLLM/CosyVoice "$HOME\.mav\engines\CosyVoice"
-git clone https://github.com/OpenMOSS/MOSS-TTS-Nano "$HOME\.mav\engines\MOSS-TTS-Nano"
-git clone https://github.com/FashionFlora/ogg-tts "$HOME\.mav\engines\ogg-tts"
-```
-
-Веса скачиваются в `~/.mav/hf` при первом синтезе. Собранное приложение
+Веса скачиваются в `<данные>/hf` при первом синтезе. Собранное приложение
 ставит движки в отдельное окружение по кнопке (ADR-0018); внешний сервис
 остаётся для моделей, которым нужен GPU или Docker.
 
 `MAV_ENGINE_RUNTIME=worker` включает отдельное окружение и при запуске из
 исходников; `MAV_RUNTIME_PYTHON` указывает свой Python этого окружения.
+
+### Ручная установка: CosyVoice 3, MOSS-TTS-Nano, OGG TTS
+
+У этих трёх движков нет пакета в PyPI. В собранном приложении их запуск не
+поддерживается: внутри нет torch. Ставьте их в окружение из исходников
+(`.venv`) или подключайте внешним сервисом (`MAV_EXTERNAL_URL`).
+
+Общее для трёх движков:
+
+- Python 3.12, git и `torch` в `.venv` (CPU или CUDA — по движку).
+- Нужен свой голос: запись-образец и её текст. Создайте голос в окне
+  «Голоса» → «Свой голос» и выберите его.
+- Репозитории лежат в `~/.mav/engines/<имя>`; путь переопределяется своей
+  переменной (список ниже). Веса — в `HF_HOME`, по умолчанию `<данные>/hf`.
+- Все команды выполняются из корня репозитория MAV. После установки
+  перезапустите MAV из исходников и откройте «Движки»: готовность и текст
+  ошибки видны в карточке движка.
+
+#### CosyVoice 3 0.5B
+
+Репозиторий [FunAudioLLM/CosyVoice](https://github.com/FunAudioLLM/CosyVoice).
+Нужны субмодуль `Matcha-TTS` и веса `Fun-CosyVoice3-0.5B-2512`.
+
+```powershell
+git clone --recursive https://github.com/FunAudioLLM/CosyVoice "$HOME\.mav\engines\CosyVoice"
+.\.venv\Scripts\python.exe -m pip install -r "$HOME\.mav\engines\CosyVoice\requirements.txt"
+.\.venv\Scripts\python.exe -c "from huggingface_hub import snapshot_download; snapshot_download('FunAudioLLM/Fun-CosyVoice3-0.5B-2512', local_dir=r'$HOME\.mav\engines\CosyVoice\pretrained_models\Fun-CosyVoice3-0.5B-2512')"
+```
+
+- `MAV_COSYVOICE_DIR` — путь к репозиторию (по умолчанию
+  `~/.mav/engines/CosyVoice`).
+- `MAV_COSYVOICE_MODEL` — путь к весам (по умолчанию
+  `pretrained_models/Fun-CosyVoice3-0.5B-2512`).
+- Голос: `cosyvoice3:default`. Лицензия Apache-2.0, согласие не нужно.
+- Официальная установка CosyVoice рассчитана на Linux/conda; на Windows часть
+  зависимостей может не собраться. Тогда — Docker или внешний сервис.
+
+#### MOSS-TTS-Nano 0.1B
+
+Репозиторий [OpenMOSS/MOSS-TTS-Nano](https://github.com/OpenMOSS/MOSS-TTS-Nano).
+Команда `moss-tts-nano` ставится из репозитория и ищется рядом с Python MAV.
+
+```powershell
+git clone https://github.com/OpenMOSS/MOSS-TTS-Nano "$HOME\.mav\engines\MOSS-TTS-Nano"
+.\.venv\Scripts\python.exe -m pip install -e "$HOME\.mav\engines\MOSS-TTS-Nano"
+```
+
+- `MAV_MOSS_DIR` — путь к репозиторию (по умолчанию
+  `~/.mav/engines/MOSS-TTS-Nano`).
+- Бэкенд вызывает `moss-tts-nano generate --prompt-speech <запись> --text
+  <текст> --output out.wav`. Точные флаги текущей версии CLI проверьте:
+  `.\.venv\Scripts\moss-tts-nano.exe generate --help`. Если они отличаются,
+  используйте внешний сервис.
+- Веса `OpenMOSS-Team/MOSS-TTS-Nano-100M` скачиваются при первом синтезе.
+- Голос: `moss:default`. Лицензия Apache-2.0, согласие не нужно.
+
+#### OGG TTS 0.75B
+
+Репозиторий [FashionFlora/ogg-tts](https://github.com/FashionFlora/ogg-tts).
+Пример рассчитан на CUDA: без GPU движок не запустится.
+
+```powershell
+git clone https://github.com/FashionFlora/ogg-tts "$HOME\.mav\engines\ogg-tts"
+# затем поставьте зависимости и torch с CUDA по README ogg-tts в .venv
+.\.venv\Scripts\python.exe -m pip install huggingface_hub
+```
+
+- `MAV_OGG_DIR` — путь к репозиторию (по умолчанию
+  `~/.mav/engines/ogg-tts`).
+- Веса `FashionFlora/ogg-tts` (`model.safetensors`) скачиваются при первом
+  синтезе в `HF_HOME`.
+- Голос: `ogg:default`. Веса под Fish Audio Community License (research):
+  сначала примите условия в окне «Движки», только личное использование.
+- На CPU не проверялся.
 
 ## Внешний сервис
 

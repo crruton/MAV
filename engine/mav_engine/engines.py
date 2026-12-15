@@ -197,7 +197,7 @@ CATALOG: dict[str, EngineSpec] = {
         voices=(_v("default", "Голос CosyVoice", "", "Клонирование по записи"),),
         cloning=True,
         reference=True,
-        notes="Ставится из репозитория FunAudioLLM/CosyVoice; пакета PyPI нет. Нужна ручная установка.",
+        notes="Ставится из репозитория FunAudioLLM/CosyVoice; пакета PyPI нет. Нужны запись-образец и её текст. Инструкция — docs/ENGINES.md.",
         urls=("https://github.com/FunAudioLLM/CosyVoice", "https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512"),
     ),
     "omnivoice": EngineSpec(
@@ -236,7 +236,7 @@ CATALOG: dict[str, EngineSpec] = {
         voices=(_v("default", "Голос MOSS", "", "Клонирование по записи"),),
         cloning=True,
         reference=True,
-        notes="PyPI-пакета нет: клонируйте OpenMOSS/MOSS-TTS-Nano и выполните pip install -e .",
+        notes="PyPI-пакета нет: клонируйте OpenMOSS/MOSS-TTS-Nano и выполните pip install -e . Нужны запись-образец и её текст. Инструкция — docs/ENGINES.md.",
         urls=("https://github.com/OpenMOSS/MOSS-TTS-Nano", "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano-100M"),
     ),
     "espeech": EngineSpec(
@@ -276,7 +276,7 @@ CATALOG: dict[str, EngineSpec] = {
         voices=(_v("default", "Голос OGG", "", "Клонирование по записи"),),
         cloning=True,
         reference=True,
-        notes="Клонируйте FashionFlora/ogg-tts. Веса ограничены research-лицензией.",
+        notes="Клонируйте FashionFlora/ogg-tts; нужен GPU (CUDA). Веса ограничены research-лицензией. Инструкция — docs/ENGINES.md.",
         urls=("https://github.com/FashionFlora/ogg-tts", "https://huggingface.co/FashionFlora/ogg-tts"),
     ),
     "voxtral": EngineSpec(
