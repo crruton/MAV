@@ -10,7 +10,7 @@
 | Возможность | Статус |
 |---|---|
 | Синтез `piper-ru` без torch: голоса Денис, Дмитрий, Ирина, Руслан | готово, RTF 0.03 |
-| Движки по требованию: Qwen3-TTS, Silero, F5-TTS, Chatterbox, ESpeech, CosyVoice, OmniVoice, MOSS, OGG | Qwen3-TTS проверен на CPU; остальные не запускались |
+| Движки по требованию: Qwen3-TTS, Silero, F5-TTS, Chatterbox, ESpeech, CosyVoice, OmniVoice, MOSS, OGG | ставятся по кнопке в отдельное окружение; Qwen3-TTS проверен на CPU, остальные не запускались |
 | Внешний TTS-сервис с API OpenAI | готово, см. [docs/ENGINES.md](docs/ENGINES.md) |
 | Настройки голоса: темп, высота, выразительность, ритм, тембр, громкость, паузы | готово, с предпрослушкой |
 | Пресеты: встроенный голос со своими настройками | готово |
@@ -72,10 +72,11 @@ mav
 
 ### Установщик (exe, tar.gz, AppImage, dmg)
 
-Python и Node.js не нужны. Установщики собирает GitHub Actions
-(`.github/workflows/release.yml`) и выкладывает в черновик релиза на
-странице Releases вместе с контрольными суммами. Локальная сборка под свою
-систему:
+Python и Node.js не нужны. Тяжёлые движки ставятся из окна «Движки»:
+приложение само скачивает переносимый Python в папку данных. Установщики
+собирает GitHub Actions (`.github/workflows/release.yml`) и выкладывает в
+черновик релиза на странице Releases вместе с контрольными суммами.
+Локальная сборка под свою систему:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install pyinstaller

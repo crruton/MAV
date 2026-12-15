@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -53,6 +54,10 @@ class EngineSpec:
     extra: str = ""
     pip_args: tuple[str, ...] = ()
     size_mb: int = 0
+    # Модуль для проверки установки: import qwen_tts и т. п.
+    import_name: str = ""
+    # Частота звука движка. Нужна для паузы между фразами.
+    sample_rate: int = 24000
     # Префикс id голоса: qwen3:Vivian. У piper префикса нет.
     prefix: str = ""
     voices: tuple[VoiceSpec, ...] = ()
@@ -95,6 +100,7 @@ CATALOG: dict[str, EngineSpec] = {
         package="qwen-tts>=0.1.1",
         extra="qwen",
         size_mb=2600,
+        import_name="qwen_tts",
         prefix="qwen3",
         voices=(
             _v("Vivian", "Vivian", "female", "Яркий женский, китайский"),
@@ -122,6 +128,8 @@ CATALOG: dict[str, EngineSpec] = {
         package="silero",
         extra="silero",
         size_mb=145,
+        import_name="silero",
+        sample_rate=48000,
         prefix="silero",
         voices=(
             _v("aidar", "Айдар", "male", "Мужской"),
@@ -145,6 +153,7 @@ CATALOG: dict[str, EngineSpec] = {
         package="f5-tts",
         extra="f5",
         size_mb=1600,
+        import_name="f5_tts",
         prefix="f5",
         voices=(_v("default", "Русский голос", "", "Клонирование по записи"),),
         cloning=True,
@@ -164,6 +173,7 @@ CATALOG: dict[str, EngineSpec] = {
         package="chatterbox-tts>=0.1.4",
         extra="chatterbox",
         size_mb=3200,
+        import_name="chatterbox",
         prefix="chatterbox",
         voices=(_v("default", "Многоязычный голос", "", "Клонирование по записи"),),
         cloning=True,
@@ -202,6 +212,7 @@ CATALOG: dict[str, EngineSpec] = {
         package="omnivoice>=0.2.1",
         extra="omnivoice",
         size_mb=3300,
+        import_name="omnivoice",
         prefix="omnivoice",
         voices=(_v("default", "Голос OmniVoice", "", "Клонирование по записи"),),
         cloning=True,
@@ -240,6 +251,7 @@ CATALOG: dict[str, EngineSpec] = {
         package="f5-tts",
         extra="f5",
         size_mb=2700,
+        import_name="f5_tts",
         prefix="espeech",
         voices=(_v("default", "Русский голос", "", "Клонирование по записи"),),
         cloning=True,
@@ -259,6 +271,7 @@ CATALOG: dict[str, EngineSpec] = {
         package="",
         extra="ogg",
         size_mb=3000,
+        sample_rate=44100,
         prefix="ogg",
         voices=(_v("default", "Голос OGG", "", "Клонирование по записи"),),
         cloning=True,
@@ -440,13 +453,38 @@ def install_state(engine_id: str) -> dict:
     return dict(_read_state().get(engine_id, {}))
 
 
-def installable(engine_id: str) -> bool:
-    if getattr(sys, "frozen", False):
-        # В собранном приложении нет pip и места под torch: тяжёлые движки
-        # подключаются внешним сервисом (ADR-0017).
-        return False
+def packages_of(engine_id: str) -> tuple[str, ...]:
     item = spec(engine_id)
-    return item.kind == "optional" and bool(item.pip_packages or item.package)
+    return item.pip_packages or ((item.package,) if item.package else ())
+
+
+def uses_runtime(engine_id: str) -> bool:
+    """Ставить движок в отдельное окружение и запускать воркером.
+
+    В сборке PyInstaller своего pip нет — только так (ADR-0018). Из исходников
+    движок ставится в текущее окружение, но MAV_ENGINE_RUNTIME=worker включает
+    отдельное окружение и там.
+    """
+    item = spec(engine_id)
+    if item.kind != "optional" or not packages_of(engine_id):
+        return False
+    mode = os.environ.get("MAV_ENGINE_RUNTIME", "").strip().lower()
+    if mode == "worker":
+        return True
+    if mode == "direct":
+        return False
+    return bool(getattr(sys, "frozen", False))
+
+
+def installable(engine_id: str) -> bool:
+    item = spec(engine_id)
+    if item.kind != "optional" or not packages_of(engine_id):
+        return False
+    if uses_runtime(engine_id):
+        from . import runtime
+
+        return runtime.provision_supported()
+    return True
 
 
 def install_hint(engine_id: str) -> str:
@@ -455,14 +493,22 @@ def install_hint(engine_id: str) -> str:
         return "Входит в сборку."
     if item.kind == "external":
         return "Укажите MAV_EXTERNAL_URL и голос внешнего сервиса."
-    if getattr(sys, "frozen", False):
+    packages = packages_of(engine_id)
+    if uses_runtime(engine_id):
+        from . import runtime
+
+        if not runtime.provision_supported():
+            return (
+                "Для этой системы нет проверенного Python. Подключите внешний "
+                "сервис (MAV_EXTERNAL_URL) или запустите MAV из исходников."
+            )
         return (
-            "Собранное приложение не ставит пакеты через pip. Подключите внешний "
-            "сервис (MAV_EXTERNAL_URL) или запустите MAV из исходников."
+            "Устанавливается по кнопке в отдельное окружение в папке данных. "
+            f"Python {runtime.PYTHON_VERSION} (~50 МБ) скачается один раз, затем "
+            f"pip install {' '.join(packages)}. Веса при первом синтезе."
         )
-    if not installable(engine_id):
+    if not packages:
         return f"Установите вручную: {item.notes}"
-    packages = item.pip_packages or (item.package,)
     return f"Установите пакет: pip install {' '.join(packages)}"
 
 
@@ -485,18 +531,38 @@ def start_install(engine_id: str) -> dict:
 
 def _install(engine_id: str) -> None:
     item = spec(engine_id)
-    if getattr(sys, "frozen", False):
+    started = time.time()
+    if uses_runtime(engine_id):
+        from . import runtime
+
+        last_write = [0.0]
+
+        def on_log(text: str) -> None:
+            now = time.time()
+            if now - last_write[0] < 1.0:
+                return
+            last_write[0] = now
+            with _install_lock:
+                state = _read_state()
+                state[engine_id] = {
+                    "state": "installing",
+                    "log": text[-4000:],
+                    "started": started,
+                    "finished": 0,
+                }
+                _write_state(state)
+
+        outcome = runtime.install(
+            engine_id, packages_of(engine_id), item.pip_args, item.import_name, on_log
+        )
         result = {
-            "state": "error",
-            "log": (
-                "Собранный движок не ставит пакеты через pip. Используйте внешний "
-                "сервис (MAV_EXTERNAL_URL) или установку из исходников."
-            ),
-            "started": time.time(),
-            "finished": time.time(),
+            "state": "done" if outcome["ok"] else "error",
+            "log": outcome["log"][-4000:] or "Установка не удалась.",
+            "started": outcome["started"],
+            "finished": outcome["finished"],
         }
     else:
-        packages = list(item.pip_packages or (item.package,))
+        packages = list(packages_of(engine_id))
         command = [sys.executable, "-m", "pip", "install", *item.pip_args, *packages]
         log.info("Установка движка %s: %s", engine_id, " ".join(command))
         try:
@@ -523,8 +589,12 @@ def _install(engine_id: str) -> None:
         state = _read_state()
         state[engine_id] = result
         _write_state(state)
+    from . import runtime
     from .backends import reset
 
+    # Старый воркер держит в памяти прежние пакеты: после установки нужен новый.
+    if uses_runtime(engine_id):
+        runtime.stop_worker(engine_id)
     reset(engine_id)
 
 
@@ -541,8 +611,21 @@ def external_voices() -> tuple[str, ...]:
     return settings.external_voices or ("default",)
 
 
+def install_mode(engine_id: str) -> str:
+    item = spec(engine_id)
+    if item.kind == "bundled":
+        return "bundled"
+    if item.kind == "external":
+        return "external"
+    if not packages_of(engine_id):
+        return "manual"
+    return "runtime" if uses_runtime(engine_id) else "pip"
+
+
 def public_status() -> list[dict]:
     """Метаданные движков. Готовность добавляет backends.engine_status()."""
+    from . import runtime
+
     result = []
     for item in CATALOG.values():
         state = install_state(item.id)
@@ -570,6 +653,7 @@ def public_status() -> list[dict]:
                 "cloning": item.cloning,
                 "reference": item.reference,
                 "installable": installable(item.id),
+                "install_mode": install_mode(item.id),
                 "install_state": state.get("state", ""),
                 "install_log": state.get("log", "")[-1500:],
                 "consent_required": not item.commercial and item.kind != "bundled",
@@ -577,6 +661,7 @@ def public_status() -> list[dict]:
                 "hint": install_hint(item.id),
                 "notes": item.notes,
                 "urls": list(item.urls),
+                "runtime": runtime.status() if uses_runtime(item.id) else None,
             }
         )
     return result

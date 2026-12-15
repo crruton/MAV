@@ -162,7 +162,7 @@ export async function api(path, options = {}) {
 }
 
 /** Озвучить и получить звук как Blob: для предпрослушки. */
-export async function speakBlob(body, timeoutMs = 120000) {
+export async function speakBlob(body, timeoutMs = 1800000) {
   const response = await request('/v1/audio/speech', {
     method: 'POST',
     body: { response_format: 'wav', ...body },

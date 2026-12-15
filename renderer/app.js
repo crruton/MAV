@@ -32,7 +32,7 @@ import { openEditor, showVoices } from './voices.js';
 const native = window.mav ?? null;
 
 const PREFS_STORAGE = 'mav-prefs';
-const TTS_TIMEOUT_MS = 300000;
+const TTS_TIMEOUT_MS = 1800000;
 const MODEL_TIMEOUT_MS = 15 * 60 * 1000;
 // На телефоне нет Ctrl+Enter: подсказку о клавишах не показываем.
 const IDLE_HINT = window.matchMedia('(pointer: coarse)').matches ? '' : 'Ctrl+Enter — озвучить';

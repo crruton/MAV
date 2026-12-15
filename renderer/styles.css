@@ -487,6 +487,7 @@ details.advanced > summary { cursor: pointer; padding: 10px 0; color: var(--text
 details.advanced > summary:hover { color: var(--text); }
 details.advanced > * + * { margin-top: 10px; }
 .phonemes { font-family: var(--mono); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.log { font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; max-height: 320px; overflow: auto; margin: 0; }
 
 /* Вкладки */
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); }

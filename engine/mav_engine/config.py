@@ -91,6 +91,13 @@ class Settings:
     external_timeout: int = field(
         default_factory=lambda: _int("MAV_EXTERNAL_TIMEOUT", 120, 5, 1800)
     )
+    # Воркер тяжёлого движка (ADR-0018): запуск и генерация.
+    worker_start_timeout: int = field(
+        default_factory=lambda: _int("MAV_WORKER_START_TIMEOUT", 180, 30, 1800)
+    )
+    worker_timeout: int = field(
+        default_factory=lambda: _int("MAV_WORKER_TIMEOUT", 1800, 30, 7200)
+    )
 
     @property
     def output_dir(self) -> Path:

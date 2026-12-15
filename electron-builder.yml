@@ -20,6 +20,13 @@ files:
 extraResources:
   - from: build/engine/mav-engine
     to: engine
+  # Исходники для воркера тяжёлых движков (ADR-0018): PyInstaller-архив
+  # наружу не отдаёт, а воркеру нужен обычный Python и файлы .py.
+  - from: engine
+    to: py
+    filter:
+      - mav_worker.py
+      - mav_engine/**/*.py
 
 asar: true
 compression: normal

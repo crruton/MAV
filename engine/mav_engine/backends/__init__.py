@@ -36,6 +36,12 @@ _INSTANCES: dict[str, BaseBackend] = {}
 
 
 def _load(name: str) -> BaseBackend:
+    from .. import engines
+
+    if engines.known_engine(name) and engines.uses_runtime(name):
+        from .worker import WorkerBackend
+
+        return WorkerBackend(name)
     module_name, class_name = _REGISTRY[name]
     try:
         module = importlib.import_module(f".{module_name}", __name__)

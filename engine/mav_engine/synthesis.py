@@ -302,6 +302,8 @@ class Synthesizer:
             reference=voice.reference_path if backend.needs_reference else None,
             reference_text=voice.reference_text if backend.needs_reference else None,
         )
+        if sound.size == 0:
+            raise RuntimeError("Движок вернул пустой звук. Повторите запрос.")
         return voice_match.resample(sound, voice.ratio), rate
 
     def _finish(self, voice: Resolved, sound: np.ndarray, rate: int) -> np.ndarray:

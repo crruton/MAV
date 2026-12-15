@@ -1,6 +1,6 @@
 {
   "name": "mav",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "description": "MAV — русская голосовая студия. Локальный синтез и клонирование речи на CPU",
   "type": "module",
@@ -11,6 +11,7 @@
   "files": [
     "bin/",
     "engine/pyproject.toml",
+    "engine/mav_worker.py",
     "engine/mav_engine/",
     "renderer/",
     "README.md",

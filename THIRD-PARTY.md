@@ -35,6 +35,7 @@
 | f5-tts | MIT | Движок F5-TTS и ESpeech, ставится по кнопке |
 | silero | CC BY-NC 4.0 (веса) | Движок Silero v5.6, только с согласием |
 | omnivoice | CC BY-NC 4.0 (веса) | Движок OmniVoice, только с согласием |
+| python-build-standalone | PSF-2.0 | Переносимый Python 3.12 для тяжёлых движков, скачивается по кнопке (ADR-0018) |
 
 CosyVoice 3, MOSS-TTS-Nano и OGG TTS ставятся из репозиториев вручную;
 лицензии их кода и весов — в карточках проектов.

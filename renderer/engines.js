@@ -49,6 +49,10 @@ export async function showEngines() {
       if (engine.notes) notes.push(engine.notes);
       if (state && STATE_LABEL[state]) notes.push(STATE_LABEL[state]);
       if (!ready && engine.status_hint) notes.push(engine.status_hint);
+      if (state === 'installing' || state === 'error') {
+        const tail = String(engine.install_log || '').trim().split('\n').pop();
+        if (tail) notes.push(state === 'error' ? `Ошибка: ${tail}` : tail);
+      }
 
       const actions = [];
       if (engine.consent_required && !engine.consent_given) {
@@ -66,6 +70,15 @@ export async function showEngines() {
             text: state === 'installing' ? 'Устанавливается…' : 'Установить',
             disabled: state === 'installing',
             onclick: () => install(engine, reload, render),
+          }),
+        );
+      }
+      if (engine.install_log && (state === 'error' || state === 'done')) {
+        actions.push(
+          el('button', {
+            class: 'btn ghost small',
+            text: 'Журнал',
+            onclick: () => showLog(engine),
           }),
         );
       }
@@ -104,7 +117,7 @@ export async function showEngines() {
     body: [
       el('p', {
         class: 'hint-text',
-        text: 'Piper входит в сборку и работает сразу. Остальные движки ставятся по кнопке в папку данных (~/.mav). Веса некоммерческих моделей скачивает сам пользователь: подтвердите условия перед установкой.',
+        text: 'Piper входит в сборку и работает сразу. Остальные движки ставятся по кнопке в отдельное окружение в папке данных: переносимый Python (~50 МБ) скачается один раз. Веса некоммерческих моделей скачивает сам пользователь: подтвердите условия перед установкой.',
       }),
       list,
     ],
@@ -116,6 +129,22 @@ export async function showEngines() {
     if (!modal.modal.isConnected) return clearInterval(timer);
     if (engines.some((engine) => engine.install_state === 'installing')) reload();
   }, 4000);
+}
+
+function showLog(engine) {
+  openModal({
+    title: `Журнал: ${engine.title}`,
+    wide: true,
+    body: [
+      el('p', {
+        class: 'hint-text',
+        text: engine.install_mode === 'runtime'
+          ? 'Установка идёт в отдельное окружение. Здесь вывод pip и проверки импорта.'
+          : 'Вывод установки пакета.',
+      }),
+      el('pre', { class: 'log', text: engine.install_log || 'Журнал пуст.' }),
+    ],
+  });
 }
 
 function askConsent(engine, done) {
@@ -170,7 +199,7 @@ async function install(engine, reload) {
     toast(error.message, 'err');
     return;
   }
-  const deadline = Date.now() + 30 * 60 * 1000;
+  const deadline = Date.now() + 60 * 60 * 1000;
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, 3000));
     await reload();
